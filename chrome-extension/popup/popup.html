@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PhishGuard</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <!-- ── Header ── -->
+  <header class="pg-header">
+    <div class="pg-logo">
+      <img src="../icons/icon32.png" alt="PhishGuard" width="24" height="24" />
+      <span>PhishGuard</span>
+    </div>
+    <div class="pg-header-actions">
+      <button id="btn-history" title="History" class="icon-btn">🕓</button>
+      <button id="btn-settings" title="Settings" class="icon-btn">⚙️</button>
+    </div>
+  </header>
+
+  <!-- ── Main: scan panel ── -->
+  <main id="view-scan" class="pg-view active">
+
+    <!-- Current page URL display -->
+    <div class="pg-url-display" id="current-url-display">
+      <span class="pg-url-label">Current Page</span>
+      <span class="pg-url-text" id="current-url-text">Loading...</span>
+    </div>
+
+    <!-- Manual URL input -->
+    <div class="pg-input-row">
+      <input type="text" id="url-input" placeholder="Or enter any URL to check…" autocomplete="off" spellcheck="false" />
+      <button id="btn-scan" class="btn-primary">Scan</button>
+    </div>
+
+    <!-- Loading state -->
+    <div id="state-loading" class="pg-state hidden">
+      <div class="spinner"></div>
+      <p>Analyzing URL…</p>
+    </div>
+
+    <!-- Error state -->
+    <div id="state-error" class="pg-state hidden">
+      <div class="state-icon">⚠️</div>
+      <p id="error-msg">Could not connect to PhishGuard API.</p>
+      <p class="hint">Make sure the backend is running.</p>
+    </div>
+
+    <!-- Result card -->
+    <div id="result-card" class="hidden">
+
+      <!-- Verdict banner -->
+      <div class="verdict-banner" id="verdict-banner">
+        <div class="verdict-icon" id="verdict-icon">🛡️</div>
+        <div class="verdict-text">
+          <div class="verdict-label" id="verdict-label">—</div>
+          <div class="verdict-sub" id="verdict-sub">—</div>
+        </div>
+      </div>
+
+      <!-- Confidence bars -->
+      <div class="prob-section">
+        <div class="prob-row">
+          <span>Phishing</span>
+          <div class="prob-bar-wrap">
+            <div class="prob-bar danger" id="bar-phish"></div>
+          </div>
+          <span class="prob-pct" id="pct-phish">0%</span>
+        </div>
+        <div class="prob-row">
+          <span>Legitimate</span>
+          <div class="prob-bar-wrap">
+            <div class="prob-bar safe" id="bar-legit"></div>
+          </div>
+          <span class="prob-pct" id="pct-legit">0%</span>
+        </div>
+      </div>
+
+      <!-- Top SHAP reasons -->
+      <div class="reasons-section" id="reasons-section">
+        <div class="section-title">Top Signals</div>
+        <ul id="reasons-list"></ul>
+      </div>
+
+      <!-- Meta row -->
+      <div class="meta-row">
+        <span id="meta-protocol" class="meta-chip">—</span>
+        <span id="meta-ms" class="meta-chip">—ms</span>
+        <span id="meta-cached" class="meta-chip hidden">cached</span>
+      </div>
+
+      <!-- Open full analysis -->
+      <a id="btn-full-analysis" href="#" target="_blank" class="btn-secondary">
+        Open Full Analysis ↗
+      </a>
+    </div>
+  </main>
+
+  <!-- ── History panel ── -->
+  <main id="view-history" class="pg-view hidden">
+    <div class="pg-view-header">
+      <button id="btn-back-from-history" class="back-btn">← Back</button>
+      <span>Scan History</span>
+      <button id="btn-clear-history" class="text-btn danger">Clear</button>
+    </div>
+    <ul id="history-list" class="history-list"></ul>
+    <p id="history-empty" class="empty-hint hidden">No scans yet.</p>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+.eggs/
+dist/
+build/
+.env
+.venv
+venv/
+env/
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/.env.local
+frontend/.env.production
+
+# Large ML files not needed in Docker context (we COPY them explicitly)
+phishguard_v3/
+FINAL_DATASET.csv
+phishguard_v3/*.csv
+phishguard_v3/*.ipynb
+
+# Docs & reports
+PAPER/
+report/
+CONFERENCE PAPER/
+FIGURES/
+FIGURES V2/
+*.pdf
+*.docx
+
+# Misc
+.git/
+.gitignore
+*.log
+*.tmp

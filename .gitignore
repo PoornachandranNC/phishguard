@@ -1,0 +1,93 @@
+# ── .gitignore for PhishGuard ─────────────────────────────────────────────────
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+.Python
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+env/
+*.pkl
+!/random_forest.pkl
+*.json.bak
+
+# IMPORTANT: Keep model files tracked in git (they're needed for Docker build)
+# If models are too large, use Git LFS:
+#   git lfs track "*.pkl"
+#   git lfs track "*.json"
+
+# Environment
+.env
+.env.local
+.env.production
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.env.local
+
+# Large data / backup model files
+*.csv
+phishguard_v3/
+
+# Academic papers, reports, figures & temp doc scripts (keep production repo clean)
+CONFERENCE PAPER/
+PAPER/
+FIGURES/
+FIGURES V2/
+report/
+*.docx
+*.pdf
+*.tmp
+~$*
+~WRL*
+fig5_extracted.png
+discussion_text.txt
+fig8_para.txt
+full_paper_text.txt
+guide_extracted.txt
+paper_full_text.txt
+titlepage_content.txt
+ai_check.py
+inspect_*.py
+read_*.py
+remap_*.py
+renumber_*.py
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log
+*.jsonl
+fix_log.txt
+
+# Extension build artifacts
+chrome-extension/dist/
+
+# Temp scripts
+apply_steps_*.py
+add_missing_*.py
+analyze_*.py
+check_*.py
+convert_*.py
+create_*.py
+fix_*.py
+generate_*.py
+scratch_*.py
+debug_*.py
+verify_*.py

@@ -1,0 +1,15 @@
+flask==3.0.3
+flask-cors==4.0.1
+flask-limiter==3.8.0
+fastapi==0.115.6
+uvicorn==0.34.0
+httpx==0.28.1
+scikit-learn==1.4.2
+xgboost==2.0.3
+shap==0.45.1
+pandas==2.2.2
+numpy==1.26.4
+joblib==1.4.2
+tldextract==5.1.2
+gunicorn==22.0.0
+redis==5.0.8
