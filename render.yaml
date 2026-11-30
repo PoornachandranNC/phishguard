@@ -19,6 +19,8 @@ services:
         value: 1
       - key: GUNICORN_THREADS
         value: 4
+      - key: SHAP_MODE
+        value: xgb_native
       - key: ALLOWED_ORIGINS
         # Set this to your Vercel frontend URL after deploying
         value: https://phishguard.vercel.app,http://localhost:3000

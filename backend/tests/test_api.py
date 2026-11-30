@@ -96,6 +96,20 @@ class PhishGuardAPITests(unittest.TestCase):
         self.assertEqual(data["prediction_class"], 1)
         self.assertGreater(len(data["reasons"]), 0)
 
+    def test_xgb_native_shap_mode(self):
+        os.environ["SHAP_MODE"] = "xgb_native"
+        try:
+            res = self.client.post(
+                "/predict",
+                json={"url": "http://paypal-secure-login.verify-account.xyz/update/password", "enrich": False},
+            )
+            self.assertEqual(res.status_code, 200)
+            data = res.get_json()
+            self.assertEqual(data["prediction"], "Phishing")
+            self.assertGreater(len(data["reasons"]), 0)
+        finally:
+            os.environ.pop("SHAP_MODE", None)
+
     def test_ssrf_blocks_dangerous_urls(self):
         blocked_urls = [
             "http://localhost/admin",
