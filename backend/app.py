@@ -777,7 +777,7 @@ def feedback():
             "error": "Provide 'url' and 'reported_label' (Legitimate|Phishing)."
         }), 400
 
-    log_path = os.path.join(ROOT_DIR, "feedback_log.jsonl")
+    log_path = os.environ.get("FEEDBACK_LOG_PATH") or os.path.join(ROOT_DIR, "feedback_log.jsonl")
     entry = {
         "ts":               time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "url":              url,

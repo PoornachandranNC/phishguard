@@ -66,7 +66,7 @@ class MetricsTracker:
 
     @property
     def feedback_log_path(self) -> str:
-        return os.path.join(self._log_dir, "feedback_log.jsonl")
+        return os.environ.get("FEEDBACK_LOG_PATH") or os.path.join(self._log_dir, "feedback_log.jsonl")
 
     def set_log_dir(self, log_dir: str) -> None:
         with self._lock:
