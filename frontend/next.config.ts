@@ -1,9 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Enable standalone output for Docker deployment
-  // This creates a self-contained build that can run with just `node server.js`
-  output: "standalone",
+  // Enable standalone output for Docker; omit on Vercel (VERCEL=1) where
+  // Vercel's Next.js 16 build adapter handles server packaging natively.
+  output: process.env.VERCEL ? undefined : "standalone",
 
   // Allow API calls from the backend domain
   async headers() {
