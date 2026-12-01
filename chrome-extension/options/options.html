@@ -43,14 +43,14 @@
     <h2>API Configuration</h2>
     <label>
       Backend API URL
-      <input type="url" id="api-url" placeholder="http://localhost:5000" />
+      <input type="url" id="api-url" placeholder="https://phishguard-backend-pxqj.onrender.com" />
     </label>
     <div style="font-size:11px;color:#94a3b8;margin-top:4px;margin-bottom:14px;">
       In production, set this to your deployed backend URL (must be HTTPS).
     </div>
     <label>
       Web Dashboard URL (optional)
-      <input type="url" id="webapp-url" placeholder="http://localhost:3000" />
+      <input type="url" id="webapp-url" placeholder="https://phishguard-phi-green.vercel.app" />
     </label>
     <div style="font-size:11px;color:#94a3b8;margin-top:4px;margin-bottom:14px;">
       Used by "Open Full Analysis ↗" in the popup (e.g. your Vercel URL).
@@ -101,7 +101,7 @@
   <div class="toast" id="toast">✅ Settings saved!</div>
 
   <script>
-    const DEFAULT = { apiUrl: "http://localhost:5000", webAppUrl: "", apiKey: "", autoScan: true, showBanner: true, showNotif: true, whitelist: [] };
+    const DEFAULT = { apiUrl: "https://phishguard-backend-pxqj.onrender.com", webAppUrl: "https://phishguard-phi-green.vercel.app", apiKey: "", autoScan: true, showBanner: true, showNotif: true, whitelist: [] };
 
     chrome.storage.sync.get(DEFAULT, prefs => {
       document.getElementById("api-url").value = prefs.apiUrl;

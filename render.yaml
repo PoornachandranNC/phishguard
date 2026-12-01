@@ -23,4 +23,4 @@ services:
         value: xgb_native
       - key: ALLOWED_ORIGINS
         # Set this to your Vercel frontend URL after deploying
-        value: https://phishguard.vercel.app,http://localhost:3000
+        value: https://phishguard-phi-green.vercel.app,http://localhost:3000

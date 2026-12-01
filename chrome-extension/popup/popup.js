@@ -3,8 +3,8 @@
  * Handles: current-tab auto-result, manual URL scan, history view, settings nav
  */
 
-const API_URL_DEFAULT     = "http://localhost:5000";
-const WEB_APP_URL_DEFAULT = "http://localhost:3000";
+const API_URL_DEFAULT     = "https://phishguard-backend-pxqj.onrender.com";
+const WEB_APP_URL_DEFAULT = "https://phishguard-phi-green.vercel.app";
 
 function escapeHtml(str) {
   return String(str)

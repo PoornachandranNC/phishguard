@@ -11,7 +11,7 @@
  */
 
 // ── Config ────────────────────────────────────────────────────────────────────
-const API_URL_DEFAULT = "http://localhost:5000";
+const API_URL_DEFAULT = "https://phishguard-backend-pxqj.onrender.com";
 const CACHE_TTL_MS    = 60 * 60 * 1000; // 1 hour
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -163,9 +163,13 @@ async function handleTabUpdate(tabId, url) {
     return;
   }
 
-  // Skip whitelisted domains
+  // Skip local loopback & whitelisted domains
   try {
     const hostname = new URL(url).hostname;
+    if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1") {
+      await clearBadge(tabId);
+      return;
+    }
     if (whitelist.some(w => hostname === w || hostname.endsWith(`.${w}`))) return;
   } catch (_) {}
 
