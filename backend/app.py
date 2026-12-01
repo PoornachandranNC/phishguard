@@ -443,6 +443,25 @@ except Exception as exc:
 
 
 # ── Routes ────────────────────────────────────────────────────
+@app.route("/", methods=["GET"])
+@limiter.exempt
+def index():
+    return jsonify({
+        "service": "PhishGuard API",
+        "status": "ok" if model is not None else "model_not_loaded",
+        "version": "v3",
+        "endpoints": {
+            "health": "GET /health",
+            "predict": "POST /predict",
+            "batch": "POST /predict/batch",
+            "feedback": "POST /feedback",
+            "analytics": "GET /analytics/summary",
+            "threat_feed": "GET /analytics/threat-feed",
+            "metrics": "GET /metrics",
+        },
+    }), 200
+
+
 @app.route("/health", methods=["GET"])
 @limiter.limit("60 per minute")
 def health():

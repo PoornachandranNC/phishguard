@@ -30,6 +30,10 @@ class PhishGuardAPITests(unittest.TestCase):
         os.environ.pop("ADMIN_API_KEY", None)
 
     def test_health_endpoint_and_security_headers(self):
+        root = self.client.get("/")
+        self.assertEqual(root.status_code, 200)
+        self.assertEqual(root.get_json()["service"], "PhishGuard API")
+
         res = self.client.get("/health")
         self.assertEqual(res.status_code, 200)
         data = res.get_json()

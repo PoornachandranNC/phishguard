@@ -129,6 +129,18 @@ class FeedbackRequest(BaseModel):
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
+@app.get("/", tags=["System"])
+async def index():
+    return {
+        "service": "PhishGuard API",
+        "engine": "fastapi-asgi",
+        "status": "ok" if pg_core.model is not None else "model_not_loaded",
+        "version": "v3",
+        "docs": "/docs",
+        "health": "/health",
+    }
+
+
 @app.get("/health", tags=["System"])
 async def health():
     return {
