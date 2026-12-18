@@ -14,11 +14,11 @@ DIST_DIR = os.path.join(EXT_DIR, "dist")
 REQUIRED_FILES = [
     "manifest.json",
     "background.js",
-    "content/content.js",
     "popup/popup.html",
     "popup/popup.css",
     "popup/popup.js",
     "options/options.html",
+    "options/options.js",
     "icons/icon16.png",
     "icons/icon32.png",
     "icons/icon48.png",
