@@ -69,17 +69,12 @@ SHORTENERS = [
 ]
 
 SUSPICIOUS_KEYWORDS = [
-    "login", "signin", "signon", "verify", "verification",
-    "authenticate", "auth", "password", "passcode", "otp", "pin",
-    "account", "profile", "user", "member", "customer",
-    "secure", "security", "safe", "protection", "alert", "warning",
-    "update", "confirm", "validate", "activate", "unlock", "recover",
-    "reset", "restore", "renew", "revalidate",
-    "payment", "pay", "wallet", "invoice", "billing", "transaction", "refund",
-    "support", "service", "help", "customercare",
-    "document", "statement", "tax", "form",
-    "bonus", "gift", "reward", "prize", "offer", "promo",
-    "claim", "urgent", "limited", "free",
+    "login", "logon", "signin", "signup", "verify", "verification", "secure",
+    "security", "update", "account", "confirm", "password", "wallet", "bank",
+    "payment", "invoice", "billing", "reward", "gift", "bonus", "claim", "prize",
+    "win", "limited", "urgent", "alert", "suspended", "expired", "unlock",
+    "authenticate", "otp", "reset", "recover", "support", "customer", "service",
+    "identity", "credit", "debit",
 ]
 
 BRAND_KEYWORDS = [
@@ -279,7 +274,14 @@ def _normalize_url(url: str) -> str:
     if url.startswith("www."):
         url = url[4:]
 
-    return "https://" + url
+    normalized = "https://" + url
+    # Strip bare trailing '/' on root homepages (e.g. https://google.com/ -> https://google.com)
+    # because browser tabs always append '/' while root training URLs omitted it.
+    parsed = urlparse(normalized)
+    if parsed.path == "/" and not parsed.query and not parsed.fragment and normalized.endswith("/"):
+        normalized = normalized[:-1]
+
+    return normalized
 
 
 def extract_features(url: str) -> pd.DataFrame:

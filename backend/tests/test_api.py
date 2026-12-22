@@ -100,6 +100,41 @@ class PhishGuardAPITests(unittest.TestCase):
         self.assertEqual(data["prediction_class"], 1)
         self.assertGreater(len(data["reasons"]), 0)
 
+    def test_false_positive_regressions_and_spoof_resistance(self):
+        legit_urls = [
+            "https://www.google.com/",
+            "https://github.com/",
+            "https://phishguard-phi-green.vercel.app/",
+            "https://phishguard-phi-green.vercel.app/privacy",
+            "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit",
+            "https://accounts.google.com/ServiceLogin?continue=https://mail.google.com/mail/",
+            "https://chatgpt.com/c/6745a1b2-1234-5678-9abc-def012345678",
+        ]
+        for idx, u in enumerate(legit_urls):
+            with self.subTest(legit_url=u):
+                res = self.client.post(
+                    "/predict",
+                    json={"url": u, "enrich": False},
+                    headers={"X-Forwarded-For": f"198.51.100.{idx + 1}"},
+                )
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(res.get_json()["prediction"], "Legitimate", f"False positive on {u}")
+
+        phishing_urls = [
+            "http://paypal-secure-login.verify-account.xyz/update/password",
+            "https://google.com@evil-phish.xyz/login",
+            "https://paypal-secure-verify.vercel.app/login/update",
+        ]
+        for idx, u in enumerate(phishing_urls):
+            with self.subTest(phishing_url=u):
+                res = self.client.post(
+                    "/predict",
+                    json={"url": u, "enrich": False},
+                    headers={"X-Forwarded-For": f"198.51.100.{50 + idx}"},
+                )
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(res.get_json()["prediction"], "Phishing", f"Missed phishing on {u}")
+
     def test_xgb_native_shap_mode(self):
         os.environ["SHAP_MODE"] = "xgb_native"
         try:

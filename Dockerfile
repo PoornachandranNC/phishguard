@@ -18,6 +18,7 @@ COPY --chown=user backend/auth.py              ./auth.py
 COPY --chown=user backend/enrichment.py        ./enrichment.py
 COPY --chown=user backend/fastapi_app.py       ./fastapi_app.py
 COPY --chown=user backend/telemetry.py         ./telemetry.py
+COPY --chown=user backend/trusted_domains.py   ./trusted_domains.py
 COPY --chown=user backend/feature_extractor.py ./feature_extractor.py
 COPY --chown=user backend/shap_explainer.py    ./shap_explainer.py
 

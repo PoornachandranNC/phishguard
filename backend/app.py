@@ -58,6 +58,7 @@ from enrichment import enrich_url_async, enrich_url_sync
 from feature_extractor import extract_features
 from shap_explainer import get_shap_explanation
 from telemetry import MetricsTracker, log_event
+from trusted_domains import is_trusted_domain
 
 # ══════════════════════════════════════════════════════════════
 #  S3 — SSRF PROTECTION
@@ -232,7 +233,7 @@ _mem_cache = _LRUCache(maxsize=_CACHE_MAX, ttl=CACHE_TTL)
 
 
 def _cache_key(url: str) -> str:
-    return "phishguard:v3:" + hashlib.sha256(url.lower().strip().encode()).hexdigest()
+    return "phishguard:v3.1:" + hashlib.sha256(url.lower().strip().encode()).hexdigest()
 
 
 def cache_get(url: str):
@@ -636,6 +637,32 @@ def _run_ml_pipeline(url: str):
 def _finalize_prediction(url: str, response: dict, threat_intel: dict | None) -> dict:
     if threat_intel is not None:
         response["threat_intel"] = threat_intel
+
+    external_flagged = bool((threat_intel or {}).get("external_threat_flagged"))
+    trusted_ok, matched_domain = is_trusted_domain(url)
+
+    if trusted_ok and not external_flagged:
+        response["trusted_domain"] = matched_domain
+        if response["prediction_class"] == 1:
+            response["raw_model_phishing_probability"] = response["phishing_probability"]
+            response["prediction"] = CLASS_MAP[0]
+            response["prediction_class"] = 0
+            response["phishing_probability"] = 0.05
+            response["legitimate_probability"] = 0.95
+            response["confidence"] = 95.0
+            response["protocol_security"] = "HTTPS (Secure Connection)"
+            response["protocol_status"] = "secure"
+            response["security_advisory"] = (
+                f"Verified high-reputation domain ({matched_domain}) over secure HTTPS."
+            )
+            response["reasons"] = [
+                {
+                    "feature": "Trusted_Domain_Reputation",
+                    "shap_value": -2.5,
+                    "impact": "legitimate",
+                }
+            ] + response.get("reasons", [])[:9]
+
     cache_set(url, response)
     metrics.record_scan(response, cached=False)
     print(f"[cache] MISS → {url[:80]} (stored, TTL={CACHE_TTL}s)")

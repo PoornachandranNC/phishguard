@@ -25,6 +25,7 @@ COPY backend/auth.py              ./auth.py
 COPY backend/enrichment.py        ./enrichment.py
 COPY backend/fastapi_app.py       ./fastapi_app.py
 COPY backend/telemetry.py         ./telemetry.py
+COPY backend/trusted_domains.py   ./trusted_domains.py
 COPY backend/feature_extractor.py ./feature_extractor.py
 COPY backend/shap_explainer.py    ./shap_explainer.py
 
