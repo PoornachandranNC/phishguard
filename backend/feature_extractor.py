@@ -1,8 +1,9 @@
 """
 feature_extractor.py
-Exact replication of training-time feature extraction for PhishGuard v2.
-Produces exactly 36 features in the same order used during retraining.
-(Suspicious_Path_Depth was removed due to exact redundancy with URL_Depth).
+Exact replication of training-time feature extraction for PhishGuard v4.
+Produces 48 features in exact order:
+  - 36 lexical / structural / entropy features
+  - 12 M3 (WHOIS/RDAP + DNS) and M4 (TLS Certificate) network intelligence features
 """
 
 import re
@@ -14,9 +15,9 @@ import tldextract
 import pandas as pd
 
 # ---------------------------------------------------------------------------
-# Authoritative feature order — must match X_train.columns exactly (36 features)
+# Authoritative feature order — must match X_train.columns exactly (48 features)
 # ---------------------------------------------------------------------------
-FEATURE_COLUMNS = [
+LEXICAL_FEATURE_COLUMNS = [
     "URL_Length",
     "Domain_Length",
     "Path_Length",
@@ -55,7 +56,31 @@ FEATURE_COLUMNS = [
     "Max_Consecutive_Special_Characters",
 ]
 
-assert len(FEATURE_COLUMNS) == 36, f"Expected 36 features, got {len(FEATURE_COLUMNS)}"
+M3_M4_FEATURE_COLUMNS = [
+    "Domain_Age_Days",
+    "Domain_Expiry_Days",
+    "WHOIS_Registrar_Known",
+    "DNS_TTL_Seconds",
+    "DNS_IP_Count",
+    "MX_Record_Present",
+    "TLS_Valid",
+    "TLS_Cert_Age_Days",
+    "TLS_Days_Remaining",
+    "TLS_Validity_Span_Days",
+    "TLS_SAN_Count",
+    "TLS_Wildcard_Cert",
+]
+
+FEATURE_COLUMNS = LEXICAL_FEATURE_COLUMNS + M3_M4_FEATURE_COLUMNS
+
+assert len(LEXICAL_FEATURE_COLUMNS) == 36, f"Expected 36 lexical features, got {len(LEXICAL_FEATURE_COLUMNS)}"
+assert len(M3_M4_FEATURE_COLUMNS) == 12, f"Expected 12 M3+M4 features, got {len(M3_M4_FEATURE_COLUMNS)}"
+assert len(FEATURE_COLUMNS) == 48, f"Expected 48 features, got {len(FEATURE_COLUMNS)}"
+
+
+def default_m3_m4_features() -> dict[str, float]:
+    """Return sentinel (-1.0) defaults for all 12 M3+M4 features when unavailable/offline."""
+    return {col: -1.0 for col in M3_M4_FEATURE_COLUMNS}
 
 # ---------------------------------------------------------------------------
 # Lists used during training (must not change)
@@ -284,9 +309,10 @@ def _normalize_url(url: str) -> str:
     return normalized
 
 
-def extract_features(url: str) -> pd.DataFrame:
+def extract_features(url: str, network_features: dict | None = None) -> pd.DataFrame:
     """
-    Extract all 36 features from a URL.
+    Extract all 48 features (36 lexical + 12 M3/M4 WHOIS, DNS & TLS) from a URL.
+    If network_features is None, the 12 M3+M4 features default to -1.0 sentinel values.
     Returns a single-row pd.DataFrame with columns in FEATURE_COLUMNS order.
     """
     if not url or not isinstance(url, str):
@@ -300,6 +326,17 @@ def extract_features(url: str) -> pd.DataFrame:
     features.update(_structure_features(url_normalized))
     features.update(_intelligence_features(url_normalized))
     features.update(_advanced_features(url_normalized))
+
+    net_defaults = default_m3_m4_features()
+    if network_features:
+        for col in M3_M4_FEATURE_COLUMNS:
+            val = network_features.get(col)
+            if val is not None:
+                try:
+                    net_defaults[col] = float(val)
+                except (TypeError, ValueError):
+                    pass
+    features.update(net_defaults)
 
     # Build DataFrame in exact training column order
     X = pd.DataFrame([features], columns=FEATURE_COLUMNS)

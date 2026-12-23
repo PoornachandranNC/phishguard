@@ -114,6 +114,39 @@ class EnrichmentAndFastAPITests(unittest.TestCase):
         self.assertEqual(a.status_code, 200)
         self.assertIn("total_scans", a.json())
 
+    def test_m3_rdap_and_doh_parsing(self):
+        rdap_sample = {
+            "events": [
+                {"eventAction": "registration", "eventDate": "2010-01-01T00:00:00Z"},
+                {"eventAction": "expiration", "eventDate": "2030-01-01T00:00:00Z"},
+            ],
+            "entities": [{"roles": ["registrar"], "handle": "292"}],
+        }
+        parsed = enrichment._parse_rdap_payload(rdap_sample)
+        self.assertGreater(parsed["Domain_Age_Days"], 4000.0)
+        self.assertGreater(parsed["Domain_Expiry_Days"], 300.0)
+        self.assertEqual(parsed["WHOIS_Registrar_Known"], 1.0)
+
+        a_json = MagicMock(status_code=200)
+        a_json.json.return_value = {"Status": 0, "Answer": [{"type": 1, "TTL": 300, "data": "93.184.216.34"}]}
+        mx_json = MagicMock(status_code=200)
+        mx_json.json.return_value = {"Status": 0, "Answer": [{"type": 15, "TTL": 300, "data": "10 mail.example.org."}]}
+
+        async def _fake_get(url, **kwargs):
+            return mx_json if "type=MX" in url else a_json
+
+        mock_client = AsyncMock()
+        mock_client.get.side_effect = _fake_get
+
+        with patch.dict(os.environ, {"ENRICHMENT_LIVE_NET": "1"}):
+            with enrichment._domain_intel_lock:
+                enrichment._domain_intel_cache.clear()
+            doh = asyncio.run(enrichment._check_doh_dns("example.org", mock_client))
+        self.assertEqual(doh["status"], "resolved")
+        self.assertEqual(doh["DNS_TTL_Seconds"], 300.0)
+        self.assertEqual(doh["DNS_IP_Count"], 1.0)
+        self.assertEqual(doh["MX_Record_Present"], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

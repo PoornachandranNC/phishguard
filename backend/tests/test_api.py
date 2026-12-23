@@ -1,10 +1,11 @@
-"""Automated test suite for PhishGuard Flask API (V3)."""
+"""Automated test suite for PhishGuard Flask API (V4 M3+M4)."""
 
 import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 # Redirect telemetry scan log to a temp file before importing app
 _TMP_TEST_DIR = tempfile.mkdtemp(prefix="phishguard_tests_")
@@ -38,8 +39,8 @@ class PhishGuardAPITests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         data = res.get_json()
         self.assertEqual(data["status"], "ok")
-        self.assertEqual(data["features"], 36)
-        self.assertEqual(data["version"], "v3")
+        self.assertEqual(data["features"], 48)
+        self.assertEqual(data["version"], "v4")
         self.assertTrue(data["ssrf_enabled"])
         self.assertIn(data["cache_backend"], ("memory", "redis"))
         self.assertFalse(data["auth_enabled"])
@@ -81,7 +82,7 @@ class PhishGuardAPITests(unittest.TestCase):
         d1 = r1.get_json()
         self.assertEqual(d1["prediction"], "Legitimate")
         self.assertFalse(d1["cached"])
-        self.assertEqual(len(d1["feature_values"]), 36)
+        self.assertEqual(len(d1["feature_values"]), 48)
 
         r2 = self.client.post("/predict", json=payload)
         self.assertEqual(r2.status_code, 200)
@@ -326,6 +327,74 @@ class PhishGuardAPITests(unittest.TestCase):
         self.assertIn("text/csv", feed_csv.content_type)
         csv_text = feed_csv.get_data(as_text=True)
         self.assertIn("ts,url,domain,confidence", csv_text)
+
+    def test_v4_m3_m4_features_wire_into_prediction(self):
+        old_legit_intel = {
+            "dns_tls": {"status": "resolved", "resolved_ips": ["93.184.216.34"], "tls": {"valid": True}},
+            "m3_m4_features": {
+                "Domain_Age_Days": 7500.0,
+                "Domain_Expiry_Days": 1200.0,
+                "WHOIS_Registrar_Known": 1.0,
+                "DNS_TTL_Seconds": 3600.0,
+                "DNS_IP_Count": 3.0,
+                "MX_Record_Present": 1.0,
+                "TLS_Valid": 1.0,
+                "TLS_Cert_Age_Days": 60.0,
+                "TLS_Days_Remaining": 300.0,
+                "TLS_Validity_Span_Days": 360.0,
+                "TLS_SAN_Count": 4.0,
+                "TLS_Wildcard_Cert": 0.0,
+            },
+            "google_safe_browsing": {"configured": False, "status": "disabled", "matches": []},
+            "virustotal": {"configured": False, "status": "disabled"},
+            "external_threat_flagged": False,
+        }
+        new_risky_intel = {
+            "dns_tls": {"status": "resolved", "resolved_ips": ["198.51.100.77"], "tls": {"valid": False}},
+            "m3_m4_features": {
+                "Domain_Age_Days": 2.0,
+                "Domain_Expiry_Days": 363.0,
+                "WHOIS_Registrar_Known": 1.0,
+                "DNS_TTL_Seconds": 60.0,
+                "DNS_IP_Count": 1.0,
+                "MX_Record_Present": 0.0,
+                "TLS_Valid": 0.0,
+                "TLS_Cert_Age_Days": -1.0,
+                "TLS_Days_Remaining": -1.0,
+                "TLS_Validity_Span_Days": -1.0,
+                "TLS_SAN_Count": -1.0,
+                "TLS_Wildcard_Cert": -1.0,
+            },
+            "google_safe_browsing": {"configured": False, "status": "disabled", "matches": []},
+            "virustotal": {"configured": False, "status": "disabled"},
+            "external_threat_flagged": False,
+        }
+
+        with patch.object(pg_app, "enrich_url_sync", return_value=old_legit_intel):
+            r_old = self.client.post(
+                "/predict",
+                json={"url": "https://neutral-domain-example.org/portal", "enrich": True},
+                headers={"X-Forwarded-For": "198.51.100.51"},
+            )
+        self.assertEqual(r_old.status_code, 200)
+        d_old = r_old.get_json()
+        self.assertEqual(d_old["feature_values"]["Domain_Age_Days"], 7500.0)
+        self.assertEqual(d_old["feature_values"]["TLS_Valid"], 1.0)
+        self.assertEqual(d_old["version"], "v4")
+
+        with pg_app._mem_cache._lock:
+            pg_app._mem_cache._store.clear()
+
+        with patch.object(pg_app, "enrich_url_sync", return_value=new_risky_intel):
+            r_new = self.client.post(
+                "/predict",
+                json={"url": "https://neutral-domain-example.org/portal", "enrich": True},
+                headers={"X-Forwarded-For": "198.51.100.52"},
+            )
+        self.assertEqual(r_new.status_code, 200)
+        d_new = r_new.get_json()
+        self.assertEqual(d_new["feature_values"]["Domain_Age_Days"], 2.0)
+        self.assertGreater(d_new["phishing_probability"], d_old["phishing_probability"])
 
 
 if __name__ == "__main__":

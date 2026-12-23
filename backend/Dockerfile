@@ -3,7 +3,7 @@
 # Models (random_forest.pkl, xgboost_model.json, feature_columns.json) are
 # expected one level up at /app/models/ — copied in from the repo root.
 
-FROM python:3.11-slim AS base
+FROM python:3.12-slim AS base
 
 # System deps: libgomp is needed by XGBoost / LightGBM tree ops
 RUN apt-get update && apt-get install -y --no-install-recommends \

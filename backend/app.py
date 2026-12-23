@@ -233,7 +233,7 @@ _mem_cache = _LRUCache(maxsize=_CACHE_MAX, ttl=CACHE_TTL)
 
 
 def _cache_key(url: str) -> str:
-    return "phishguard:v3.1:" + hashlib.sha256(url.lower().strip().encode()).hexdigest()
+    return "phishguard:v4.0:" + hashlib.sha256(url.lower().strip().encode()).hexdigest()
 
 
 def cache_get(url: str):
@@ -362,8 +362,8 @@ def rate_limit_exceeded(e):
 
 print(f"[startup] Rate limiter active — storage: {_storage_uri}")
 
-# ── V3 configuration ──────────────────────────────────────────
-THRESHOLD = 0.42   # calibrated decision threshold (τ = 0.42, selected by threshold sweep)
+# ── V4 configuration ──────────────────────────────────────────
+THRESHOLD = 0.40   # optimal decision threshold (tau = 0.40, V4 48-feature M3+M4 evaluation)
 
 # Load feature column order from v3 spec
 # MODEL_DIR env var allows Docker to override the model location.
@@ -402,10 +402,9 @@ class SoftVotingEnsemble:
 
 
 # ── Model loading ─────────────────────────────────────────────
-def _load_v3_model():
+def _load_v4_model():
     """
-    Load V3 RF + XGBoost ensemble from root directory.
-    Models are copied from phishguard_v3/ folder.
+    Load V4 RF + XGBoost ensemble (48 features: 36 lexical + 12 M3/M4) from root directory.
     """
     p_rf  = os.path.join(ROOT_DIR, "random_forest.pkl")
     p_xgb = os.path.join(ROOT_DIR, "xgboost_model.json")
@@ -425,14 +424,14 @@ def _load_v3_model():
     xgb.load_model(p_xgb)
 
     ensemble = SoftVotingEnsemble(rf, xgb, weights=(1, 1), threshold=THRESHOLD)
-    return ensemble, f"V3 RF-XGBoost Soft-Voting Ensemble (tau={THRESHOLD})"
+    return ensemble, f"V4 RF-XGBoost Soft-Voting Ensemble (tau={THRESHOLD}, 48 M3+M4 features)"
 
 
-print("[startup] Loading V3 ensemble model ...")
+print("[startup] Loading V4 ensemble model ...")
 model = None
 model_source = "none"
 try:
-    model, model_source = _load_v3_model()
+    model, model_source = _load_v4_model()
     print(f"[startup] Loaded  : {model_source}")
     print(f"[startup] Type    : {type(model).__name__}")
     print(f"[startup] Classes : {model.classes_}")
@@ -450,7 +449,7 @@ def index():
     return jsonify({
         "service": "PhishGuard API",
         "status": "ok" if model is not None else "model_not_loaded",
-        "version": "v3",
+        "version": "v4",
         "endpoints": {
             "health": "GET /health",
             "predict": "POST /predict",
@@ -471,7 +470,7 @@ def health():
         "model":              model_source,
         "features":           len(FEATURE_COLUMNS),
         "threshold":          THRESHOLD,
-        "version":            "v3",
+        "version":            "v4",
         "cache_backend":      "redis" if _redis_client else "memory",
         "cache_size":         _mem_cache.size if not _redis_client else "n/a",
         "cache_ttl_s":        CACHE_TTL,
@@ -545,11 +544,11 @@ def _prepare_url_scan(url: str):
     return url, None, None
 
 
-def _run_ml_pipeline(url: str):
-    """Run synchronous feature extraction, ensemble inference, and SHAP explanation."""
+def _run_ml_pipeline(url: str, network_features: dict | None = None):
+    """Run synchronous 48-feature extraction, ensemble inference, and SHAP explanation."""
     t_start = time.perf_counter()
     try:
-        X_raw = extract_features(url)
+        X_raw = extract_features(url, network_features=network_features)
     except ValueError as exc:
         metrics.record_error()
         return None, ({"error": f"Feature extraction failed: {exc}"}, 422)
@@ -628,7 +627,7 @@ def _run_ml_pipeline(url: str):
         ],
         "feature_values": {str(k): float(v) for k, v in X.iloc[0].to_dict().items()},
         "model_source": model_source,
-        "version": "v3",
+        "version": "v4",
         "cached": False,
         "cache_age_s": 0,
     }, None
@@ -670,39 +669,33 @@ def _finalize_prediction(url: str, response: dict, threat_intel: dict | None) ->
 
 
 def _analyze_single_url(url: str, include_enrichment: bool = True):
-    """Sync analysis path used by Flask routes."""
+    """Sync analysis path used by Flask routes (M3+M4 enrichment feeds directly into ML)."""
     norm_url, hit, err = _prepare_url_scan(url)
     if err:
         return err
     if hit is not None:
         return hit, 200
 
-    response, ml_err = _run_ml_pipeline(norm_url)
+    threat_intel = enrich_url_sync(norm_url) if include_enrichment else None
+    net_features = (threat_intel or {}).get("m3_m4_features")
+    response, ml_err = _run_ml_pipeline(norm_url, network_features=net_features)
     if ml_err:
         return ml_err
 
-    threat_intel = enrich_url_sync(norm_url) if include_enrichment else None
     return _finalize_prediction(norm_url, response, threat_intel), 200
 
 
 async def analyze_single_url_async(url: str, include_enrichment: bool = True):
-    """Async analysis path used by FastAPI routes: runs ML + enrichment concurrently."""
+    """Async analysis path used by FastAPI routes (M3+M4 enrichment feeds directly into ML)."""
     norm_url, hit, err = _prepare_url_scan(url)
     if err:
         return err
     if hit is not None:
         return hit, 200
 
-    if include_enrichment:
-        ml_out, threat_intel = await asyncio.gather(
-            asyncio.to_thread(_run_ml_pipeline, norm_url),
-            enrich_url_async(norm_url),
-        )
-    else:
-        ml_out = await asyncio.to_thread(_run_ml_pipeline, norm_url)
-        threat_intel = None
-
-    response, ml_err = ml_out
+    threat_intel = (await enrich_url_async(norm_url)) if include_enrichment else None
+    net_features = (threat_intel or {}).get("m3_m4_features")
+    response, ml_err = await asyncio.to_thread(_run_ml_pipeline, norm_url, net_features)
     if ml_err:
         return ml_err
 

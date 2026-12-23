@@ -34,7 +34,10 @@ frontend/.env.local
 
 # Large data / backup model files
 *.csv
+*.csv.gz
 phishguard_v3/
+phishguard_v4/xgboost_model.json
+phishguard_v4/feature_columns.json
 
 # Academic papers, reports, figures & temp doc scripts (keep production repo clean)
 CONFERENCE PAPER/

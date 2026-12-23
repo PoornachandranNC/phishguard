@@ -1,22 +1,96 @@
 """
-enrichment.py — B3 Async Enrichment + S1 Google Safe Browsing + S2 VirusTotal.
+enrichment.py — B3 Async Enrichment + M3/M4 ML Features (RDAP/WHOIS, DoH DNS, TLS)
++ S1 Google Safe Browsing + S2 VirusTotal.
 
 All external checks run concurrently via asyncio and degrade gracefully with
-strict timeouts so /predict never hangs if an upstream API is unreachable or
-no API keys are configured.
+strict timeouts and sentinel (-1.0) defaults so /predict never hangs when
+offline or when an upstream registry/API is unreachable.
 """
 
 import asyncio
 import base64
+from collections import OrderedDict
 from datetime import datetime, timezone
 import os
 import socket
 import ssl
+import threading
+import time
 from urllib.parse import urlparse
-import httpx
 
+import httpx
+import tldextract
+
+from feature_extractor import M3_M4_FEATURE_COLUMNS, default_m3_m4_features
 
 _TIMEOUT_SECS = float(os.environ.get("ENRICHMENT_TIMEOUT_S", "2.0"))
+_DOMAIN_INTEL_TTL_S = int(os.environ.get("DOMAIN_INTEL_CACHE_TTL_S", "21600"))
+_DOMAIN_INTEL_MAX = 2048
+
+# Direct authoritative RDAP bases for the most common TLDs so we rarely hit
+# shared rdap.org proxy rate limits during live scans.
+_DEFAULT_RDAP_SERVERS: dict[str, str] = {
+    "com": "https://rdap.verisign.com/com/v1",
+    "net": "https://rdap.verisign.com/net/v1",
+    "org": "https://rdap.publicinterestregistry.org/rdap",
+    "info": "https://rdap.identitydigital.services/rdap",
+    "biz": "https://rdap.nic.biz",
+    "xyz": "https://rdap.centralnic.com/xyz",
+    "top": "https://rdap.zdnsgtld.com/top",
+    "click": "https://rdap.registry.click/rdap",
+    "online": "https://rdap.radix.host/rdap",
+    "site": "https://rdap.radix.host/rdap",
+    "shop": "https://rdap.gmoregistry.net/rdap",
+    "live": "https://rdap.identitydigital.services/rdap",
+    "club": "https://rdap.nic.club",
+    "app": "https://pubapi.registry.google/rdap",
+    "dev": "https://pubapi.registry.google/rdap",
+    "page": "https://pubapi.registry.google/rdap",
+    "cloud": "https://rdap.registry.cloud/rdap",
+    "cfd": "https://rdap.centralnic.com/cfd",
+    "sbs": "https://rdap.centralnic.com/sbs",
+    "icu": "https://rdap.centralnic.com/icu",
+    "gov": "https://rdap.nic.gov/rdap",
+    "in": "https://rdap.nixiregistry.in/rdap",
+    "uk": "https://rdap.nominet.uk/uk",
+    "ca": "https://rdap.ca.fury.ca/rdap",
+    "au": "https://rdap.audns.net.au/rdap",
+    "fr": "https://rdap.nic.fr",
+}
+
+_domain_intel_cache: OrderedDict[str, tuple[dict, float]] = OrderedDict()
+_domain_intel_lock = threading.Lock()
+_TLS_SSL_CONTEXT: ssl.SSLContext | None = None
+
+
+def _get_ssl_context() -> ssl.SSLContext:
+    global _TLS_SSL_CONTEXT
+    if _TLS_SSL_CONTEXT is None:
+        _TLS_SSL_CONTEXT = ssl.create_default_context()
+    return _TLS_SSL_CONTEXT
+
+
+def _domain_cache_get(key: str) -> dict | None:
+    now = time.time()
+    with _domain_intel_lock:
+        item = _domain_intel_cache.get(key)
+        if not item:
+            return None
+        val, exp = item
+        if now > exp:
+            del _domain_intel_cache[key]
+            return None
+        _domain_intel_cache.move_to_end(key)
+        return dict(val)
+
+
+def _domain_cache_set(key: str, val: dict) -> None:
+    with _domain_intel_lock:
+        if key in _domain_intel_cache:
+            _domain_intel_cache.move_to_end(key)
+        _domain_intel_cache[key] = (dict(val), time.time() + _DOMAIN_INTEL_TTL_S)
+        if len(_domain_intel_cache) > _DOMAIN_INTEL_MAX:
+            _domain_intel_cache.popitem(last=False)
 
 
 def _normalize_http_url(url: str) -> str:
@@ -26,70 +100,332 @@ def _normalize_http_url(url: str) -> str:
     return candidate
 
 
-async def _check_dns_and_tls(url: str) -> dict:
-    """B3: Non-blocking DNS resolution and optional TLS certificate inspection."""
-    if os.environ.get("ENRICHMENT_LIVE_NET", "1") == "0":
-        return {"status": "skipped", "resolved_ips": [], "tls": None}
-
-    parsed = urlparse(_normalize_http_url(url))
-    hostname = parsed.hostname
-    if not hostname:
-        return {"status": "invalid_host", "resolved_ips": [], "tls": None}
-
-    loop = asyncio.get_running_loop()
-    resolved_ips: list[str] = []
-    dns_status = "unresolved"
+def _parse_iso_dt(raw: str | None) -> datetime | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    val = raw.strip()
+    if val.endswith("Z"):
+        val = val[:-1] + "+00:00"
     try:
-        infos = await asyncio.wait_for(
-            loop.getaddrinfo(hostname, None, type=socket.SOCK_STREAM),
-            timeout=_TIMEOUT_SECS,
-        )
-        seen = []
-        for info in infos:
-            ip = info[4][0]
-            if ip not in seen:
-                seen.append(ip)
-        resolved_ips = seen[:5]
-        if resolved_ips:
-            dns_status = "resolved"
-    except Exception:
-        dns_status = "unresolved"
+        dt = datetime.fromisoformat(val)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
 
-    tls_info = None
-    if parsed.scheme.lower() == "https" and dns_status == "resolved":
+
+def _parse_rdap_payload(payload: dict) -> dict[str, float]:
+    """Extract M3 WHOIS/RDAP features from an RDAP domain JSON response."""
+    out = {
+        "Domain_Age_Days": -1.0,
+        "Domain_Expiry_Days": -1.0,
+        "WHOIS_Registrar_Known": -1.0,
+    }
+    if not isinstance(payload, dict):
+        return out
+
+    now = datetime.now(timezone.utc)
+    for ev in payload.get("events", []) or []:
+        action = str(ev.get("eventAction", "")).lower()
+        dt = _parse_iso_dt(ev.get("eventDate"))
+        if dt is None:
+            continue
+        if action == "registration":
+            out["Domain_Age_Days"] = round(max(0.0, (now - dt).total_seconds() / 86400.0), 2)
+        elif action == "expiration":
+            out["Domain_Expiry_Days"] = round(max(-365.0, (dt - now).total_seconds() / 86400.0), 2)
+
+    entities = payload.get("entities", []) or []
+    registrar_found = False
+    for ent in entities:
+        roles = [str(r).lower() for r in (ent.get("roles") or [])]
+        if "registrar" in roles:
+            registrar_found = True
+            break
+    if entities or out["Domain_Age_Days"] >= 0:
+        out["WHOIS_Registrar_Known"] = 1.0 if registrar_found else 0.0
+
+    return out
+
+
+async def _check_rdap_whois(
+    reg_domain: str,
+    tld: str,
+    client: httpx.AsyncClient,
+    rdap_tld_map: dict[str, str] | None = None,
+) -> dict[str, float]:
+    """M3: Non-blocking RDAP lookup with per-domain LRU caching."""
+    defaults = {
+        "Domain_Age_Days": -1.0,
+        "Domain_Expiry_Days": -1.0,
+        "WHOIS_Registrar_Known": -1.0,
+    }
+    if os.environ.get("ENRICHMENT_LIVE_NET", "1") == "0" or not reg_domain:
+        return defaults
+
+    cached = _domain_cache_get(f"rdap:{reg_domain}")
+    if cached is not None:
+        return cached
+
+    tld_lookup = rdap_tld_map if rdap_tld_map is not None else _DEFAULT_RDAP_SERVERS
+    base = tld_lookup.get(tld.lower())
+    candidates = []
+    if base:
+        candidates.append(f"{base.rstrip('/')}/domain/{reg_domain}")
+    candidates.append(f"https://rdap.org/domain/{reg_domain}")
+
+    for endpoint in candidates:
         try:
-            ctx = ssl.create_default_context()
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(hostname, parsed.port or 443, ssl=ctx, server_hostname=hostname),
+            res = await client.get(endpoint, timeout=_TIMEOUT_SECS, follow_redirects=True)
+            if res.status_code == 200:
+                parsed = _parse_rdap_payload(res.json())
+                if parsed["Domain_Age_Days"] >= 0 or parsed["WHOIS_Registrar_Known"] >= 0:
+                    _domain_cache_set(f"rdap:{reg_domain}", parsed)
+                    return parsed
+        except Exception:
+            continue
+
+    return defaults
+
+
+async def _check_doh_dns(hostname: str, client: httpx.AsyncClient) -> dict:
+    """M3: Non-blocking DNS-over-HTTPS query for A records (IPs + TTL) and MX presence."""
+    out = {
+        "status": "unresolved",
+        "resolved_ips": [],
+        "DNS_TTL_Seconds": -1.0,
+        "DNS_IP_Count": -1.0,
+        "MX_Record_Present": -1.0,
+    }
+    if os.environ.get("ENRICHMENT_LIVE_NET", "1") == "0" or not hostname:
+        out["status"] = "skipped"
+        return out
+
+    cached = _domain_cache_get(f"doh:{hostname}")
+    if cached is not None:
+        return cached
+
+    async def _query(rtype: str) -> dict | None:
+        endpoints = [
+            (f"https://cloudflare-dns.com/dns-query?name={hostname}&type={rtype}", {"Accept": "application/dns-json"}),
+            (f"https://dns.google/resolve?name={hostname}&type={rtype}", {}),
+        ]
+        # Alternate primary resolver to spread load evenly
+        if hash(hostname + rtype) & 1:
+            endpoints.reverse()
+        for url, hdrs in endpoints:
+            try:
+                r = await client.get(url, headers=hdrs, timeout=_TIMEOUT_SECS)
+                if r.status_code == 200:
+                    return r.json()
+            except Exception:
+                continue
+        return None
+
+    res_a, res_mx = await asyncio.gather(_query("A"), _query("MX"))
+
+    if res_a is not None:
+        dns_status_code = res_a.get("Status")
+        answers = res_a.get("Answer") or []
+        a_ips = [str(a.get("data")) for a in answers if a.get("type") == 1 and a.get("data")]
+        ttls = [float(a["TTL"]) for a in answers if a.get("type") == 1 and a.get("TTL") is not None]
+        if a_ips:
+            out["status"] = "resolved"
+            out["resolved_ips"] = a_ips[:5]
+            out["DNS_IP_Count"] = float(min(len(set(a_ips)), 20))
+            if ttls:
+                out["DNS_TTL_Seconds"] = round(min(ttls), 2)
+        elif dns_status_code in (0, 3):  # NOERROR without A, or NXDOMAIN
+            out["DNS_IP_Count"] = 0.0
+
+    # Socket fallback for IP resolution if DoH failed/empty
+    if not out["resolved_ips"]:
+        try:
+            loop = asyncio.get_running_loop()
+            infos = await asyncio.wait_for(
+                loop.getaddrinfo(hostname, None, type=socket.SOCK_STREAM),
                 timeout=_TIMEOUT_SECS,
             )
-            ssl_obj = writer.get_extra_info("ssl_object")
-            cert = ssl_obj.getpeercert() if ssl_obj else None
-            writer.close()
-            try:
-                await writer.wait_closed()
-            except Exception:
-                pass
-            if cert:
-                issuer_parts = dict(x[0] for x in cert.get("issuer", ()))
-                not_after = cert.get("notAfter")
-                days_remaining = None
-                if not_after:
-                    exp_dt = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
-                    days_remaining = (exp_dt - datetime.now(timezone.utc)).days
-                tls_info = {
-                    "valid": True,
-                    "issuer": issuer_parts.get("organizationName") or issuer_parts.get("commonName"),
-                    "days_remaining": days_remaining,
-                }
+            seen = []
+            for info in infos:
+                ip = info[4][0]
+                if ip not in seen:
+                    seen.append(ip)
+            if seen:
+                out["status"] = "resolved"
+                out["resolved_ips"] = seen[:5]
+                out["DNS_IP_Count"] = float(min(len(seen), 20))
         except Exception:
+            pass
+
+    if res_mx is not None:
+        mx_answers = res_mx.get("Answer") or []
+        mx_hits = [a for a in mx_answers if a.get("type") == 15]
+        if mx_hits:
+            out["MX_Record_Present"] = 1.0
+        elif res_mx.get("Status") in (0, 3):
+            out["MX_Record_Present"] = 0.0
+
+    if out["DNS_IP_Count"] >= 0:
+        _domain_cache_set(f"doh:{hostname}", out)
+    return out
+
+
+async def _check_tls(parsed) -> dict:
+    """M4: Non-blocking TLS certificate handshake & feature extraction."""
+    tls_features = {
+        "TLS_Valid": -1.0,
+        "TLS_Cert_Age_Days": -1.0,
+        "TLS_Days_Remaining": -1.0,
+        "TLS_Validity_Span_Days": -1.0,
+        "TLS_SAN_Count": -1.0,
+        "TLS_Wildcard_Cert": -1.0,
+    }
+    if os.environ.get("ENRICHMENT_LIVE_NET", "1") == "0":
+        return {"tls": None, "features": tls_features}
+
+    hostname = parsed.hostname
+    if not hostname:
+        return {"tls": None, "features": tls_features}
+
+    if parsed.scheme.lower() != "https":
+        tls_features["TLS_Valid"] = 0.0
+        return {"tls": {"valid": False, "scheme": parsed.scheme.lower()}, "features": tls_features}
+
+    cached = _domain_cache_get(f"tls:{hostname}:{parsed.port or 443}")
+    if cached is not None:
+        return cached
+
+    tls_info = None
+    try:
+        ctx = _get_ssl_context()
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(hostname, parsed.port or 443, ssl=ctx, server_hostname=hostname),
+            timeout=_TIMEOUT_SECS,
+        )
+        ssl_obj = writer.get_extra_info("ssl_object")
+        cert = ssl_obj.getpeercert() if ssl_obj else None
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
+
+        if cert:
+            now = datetime.now(timezone.utc)
+            issuer_parts = dict(x[0] for x in cert.get("issuer", ()))
+            not_before = cert.get("notBefore")
+            not_after = cert.get("notAfter")
+            days_remaining = None
+            cert_age_days = None
+            validity_span_days = None
+
+            nb_dt = None
+            na_dt = None
+            if not_before:
+                nb_dt = datetime.strptime(not_before, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+                cert_age_days = round(max(0.0, (now - nb_dt).total_seconds() / 86400.0), 2)
+                tls_features["TLS_Cert_Age_Days"] = cert_age_days
+            if not_after:
+                na_dt = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+                days_remaining = round((na_dt - now).total_seconds() / 86400.0, 2)
+                tls_features["TLS_Days_Remaining"] = days_remaining
+            if nb_dt and na_dt:
+                validity_span_days = round(max(0.0, (na_dt - nb_dt).total_seconds() / 86400.0), 2)
+                tls_features["TLS_Validity_Span_Days"] = validity_span_days
+
+            san_entries = cert.get("subjectAltName") or ()
+            san_count = len(san_entries)
+            is_wildcard = 1 if any(str(v).startswith("*.") for _, v in san_entries) else 0
+
+            tls_features["TLS_Valid"] = 1.0
+            tls_features["TLS_SAN_Count"] = float(san_count)
+            tls_features["TLS_Wildcard_Cert"] = float(is_wildcard)
+
+            tls_info = {
+                "valid": True,
+                "issuer": issuer_parts.get("organizationName") or issuer_parts.get("commonName"),
+                "days_remaining": int(days_remaining) if days_remaining is not None else None,
+                "cert_age_days": int(cert_age_days) if cert_age_days is not None else None,
+                "validity_span_days": int(validity_span_days) if validity_span_days is not None else None,
+                "san_count": san_count,
+                "wildcard": bool(is_wildcard),
+            }
+        else:
+            tls_features["TLS_Valid"] = 0.0
             tls_info = {"valid": False}
+    except Exception:
+        tls_features["TLS_Valid"] = 0.0
+        tls_info = {"valid": False}
+
+    res = {"tls": tls_info, "features": tls_features}
+    _domain_cache_set(f"tls:{hostname}:{parsed.port or 443}", res)
+    return res
+
+
+async def probe_m3_m4_async(
+    url: str,
+    client: httpx.AsyncClient,
+    rdap_tld_map: dict[str, str] | None = None,
+) -> dict:
+    """
+    Run M3 (RDAP/WHOIS + DoH DNS) and M4 (TLS Certificate) probes concurrently.
+    Returns:
+      {
+        "dns_tls": {"status": ..., "resolved_ips": [...], "tls": ...},
+        "m3_m4_features": {all 12 features defaulting to -1.0 when unavailable},
+      }
+    """
+    features = default_m3_m4_features()
+    if os.environ.get("ENRICHMENT_LIVE_NET", "1") == "0":
+        return {
+            "dns_tls": {"status": "skipped", "resolved_ips": [], "tls": None},
+            "m3_m4_features": features,
+        }
+
+    norm = _normalize_http_url(url)
+    parsed = urlparse(norm)
+    hostname = parsed.hostname
+    if not hostname:
+        return {
+            "dns_tls": {"status": "invalid_host", "resolved_ips": [], "tls": None},
+            "m3_m4_features": features,
+        }
+
+    ext = tldextract.extract(norm)
+    reg_domain = ext.top_domain_under_public_suffix or hostname
+    tld = ext.suffix.split(".")[-1].lower() if ext.suffix else ""
+
+    dns_res, tls_res, rdap_res = await asyncio.gather(
+        _check_doh_dns(hostname, client),
+        _check_tls(parsed),
+        _check_rdap_whois(reg_domain, tld, client, rdap_tld_map=rdap_tld_map),
+    )
+
+    features.update(rdap_res)
+    for k in ("DNS_TTL_Seconds", "DNS_IP_Count", "MX_Record_Present"):
+        features[k] = float(dns_res[k])
+    features.update(tls_res["features"])
 
     return {
-        "status": dns_status,
-        "resolved_ips": resolved_ips,
-        "tls": tls_info,
+        "dns_tls": {
+            "status": dns_res["status"],
+            "resolved_ips": dns_res["resolved_ips"],
+            "tls": tls_res["tls"],
+            "ttl_seconds": dns_res["DNS_TTL_Seconds"] if dns_res["DNS_TTL_Seconds"] >= 0 else None,
+            "mx_present": None if dns_res["MX_Record_Present"] < 0 else bool(dns_res["MX_Record_Present"]),
+            "domain_age_days": None if rdap_res["Domain_Age_Days"] < 0 else rdap_res["Domain_Age_Days"],
+        },
+        "m3_m4_features": features,
     }
+
+
+async def _check_dns_and_tls(url: str) -> dict:
+    """Backward-compatible wrapper preserving dns_tls response shape."""
+    async with httpx.AsyncClient() as client:
+        res = await probe_m3_m4_async(url, client)
+    return res["dns_tls"]
 
 
 async def _check_google_safe_browsing(url: str, client: httpx.AsyncClient) -> dict:
@@ -100,7 +436,7 @@ async def _check_google_safe_browsing(url: str, client: httpx.AsyncClient) -> di
 
     endpoint = f"https://safebrowsing.googleapis.com/v4/threatMatches:find?key={api_key}"
     payload = {
-        "client": {"clientId": "phishguard", "clientVersion": "3.0.0"},
+        "client": {"clientId": "phishguard", "clientVersion": "4.0.0"},
         "threatInfo": {
             "threatTypes": [
                 "MALWARE",
@@ -164,11 +500,12 @@ async def _check_virustotal(url: str, client: httpx.AsyncClient) -> dict:
 
 async def enrich_url_async(url: str) -> dict:
     """
-    Run DNS/TLS, Google Safe Browsing (S1), and VirusTotal (S2) concurrently.
+    Run M3/M4 probes (RDAP/WHOIS + DoH DNS + TLS), Google Safe Browsing (S1),
+    and VirusTotal (S2) concurrently.
     """
     async with httpx.AsyncClient() as client:
-        dns_tls, gsb, vt = await asyncio.gather(
-            _check_dns_and_tls(url),
+        m34, gsb, vt = await asyncio.gather(
+            probe_m3_m4_async(url, client),
             _check_google_safe_browsing(url, client),
             _check_virustotal(url, client),
         )
@@ -178,7 +515,8 @@ async def enrich_url_async(url: str) -> dict:
         or vt.get("status") == "malicious"
     )
     return {
-        "dns_tls": dns_tls,
+        "dns_tls": m34["dns_tls"],
+        "m3_m4_features": m34["m3_m4_features"],
         "google_safe_browsing": gsb,
         "virustotal": vt,
         "external_threat_flagged": external_flagged,

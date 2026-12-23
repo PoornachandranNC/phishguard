@@ -33,8 +33,8 @@ from auth import (  # noqa: E402
 
 app = FastAPI(
     title="PhishGuard API",
-    description="Async FastAPI backend for real-time phishing URL detection, SHAP explainability, threat-intel enrichment, and analytics.",
-    version="3.0.0",
+    description="Async FastAPI backend for real-time phishing URL detection, M3/M4 WHOIS/DNS/TLS ML features, SHAP explainability, and analytics.",
+    version="4.0.0",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -135,7 +135,7 @@ async def index():
         "service": "PhishGuard API",
         "engine": "fastapi-asgi",
         "status": "ok" if pg_core.model is not None else "model_not_loaded",
-        "version": "v3",
+        "version": "v4",
         "docs": "/docs",
         "health": "/health",
     }
@@ -149,7 +149,7 @@ async def health():
         "model": pg_core.model_source,
         "features": len(pg_core.FEATURE_COLUMNS),
         "threshold": pg_core.THRESHOLD,
-        "version": "v3",
+        "version": "v4",
         "cache_backend": "redis" if pg_core._redis_client else "memory",
         "ssrf_enabled": pg_core._SSRF_ENABLED,
         "auth_enabled": api_auth_enabled(),

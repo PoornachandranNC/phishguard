@@ -34,5 +34,17 @@
   "Domain_Entropy",
   "Brand_Misuse_Score",
   "Max_Consecutive_Digits",
-  "Max_Consecutive_Special_Characters"
+  "Max_Consecutive_Special_Characters",
+  "Domain_Age_Days",
+  "Domain_Expiry_Days",
+  "WHOIS_Registrar_Known",
+  "DNS_TTL_Seconds",
+  "DNS_IP_Count",
+  "MX_Record_Present",
+  "TLS_Valid",
+  "TLS_Cert_Age_Days",
+  "TLS_Days_Remaining",
+  "TLS_Validity_Span_Days",
+  "TLS_SAN_Count",
+  "TLS_Wildcard_Cert"
 ]

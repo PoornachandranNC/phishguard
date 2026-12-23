@@ -1,0 +1,75 @@
+{
+  "threshold": 0.4,
+  "live_weight": 12.0,
+  "features_count": 48,
+  "live_test_rows": 285,
+  "offline_test_rows": 10758,
+  "live_test": {
+    "RF": {
+      "accuracy": 82.81,
+      "precision": 81.05,
+      "recall": 86.11,
+      "f1": 83.5,
+      "roc_auc": 0.9241
+    },
+    "XGBoost": {
+      "accuracy": 87.02,
+      "precision": 87.41,
+      "recall": 86.81,
+      "f1": 87.11,
+      "roc_auc": 0.9413
+    },
+    "Ensemble": {
+      "accuracy": 88.07,
+      "precision": 88.19,
+      "recall": 88.19,
+      "f1": 88.19,
+      "roc_auc": 0.935
+    }
+  },
+  "offline_60k_test": {
+    "RF": {
+      "accuracy": 87.48,
+      "precision": 85.77,
+      "recall": 88.67,
+      "f1": 87.2,
+      "roc_auc": 0.951
+    },
+    "XGBoost": {
+      "accuracy": 88.3,
+      "precision": 86.77,
+      "recall": 89.27,
+      "f1": 88.01,
+      "roc_auc": 0.9585
+    },
+    "Ensemble": {
+      "accuracy": 88.31,
+      "precision": 86.79,
+      "recall": 89.27,
+      "f1": 88.01,
+      "roc_auc": 0.9572
+    }
+  },
+  "top_features": {
+    "Suspicious_Keyword_Count": 0.16384,
+    "Suspicious_TLD": 0.06146,
+    "DNS_IP_Count": 0.04175,
+    "Domain_Age_Days": 0.04144,
+    "TLS_Wildcard_Cert": 0.03162,
+    "Hostname_Token_Count": 0.03107,
+    "DNS_TTL_Seconds": 0.02969,
+    "Question_Count": 0.02532,
+    "TLS_Days_Remaining": 0.02483,
+    "Domain_Length": 0.02261,
+    "DoubleSlash_Present": 0.02158,
+    "Dot_Count": 0.02134,
+    "Underscore_Count": 0.02066,
+    "Path_Length": 0.02042,
+    "TLS_Validity_Span_Days": 0.01904,
+    "Slash_Count": 0.01881,
+    "TLS_Cert_Age_Days": 0.01859,
+    "Max_Consecutive_Special_Characters": 0.01846,
+    "Brand_Name_Present": 0.01836,
+    "Digit_Count": 0.01783
+  }
+}
