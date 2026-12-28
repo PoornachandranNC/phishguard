@@ -11,21 +11,39 @@ import asyncio
 import base64
 from collections import OrderedDict
 from datetime import datetime, timezone
+import ipaddress
 import os
 import socket
 import ssl
 import threading
 import time
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 import tldextract
 
-from feature_extractor import M3_M4_FEATURE_COLUMNS, default_m3_m4_features
+from dom_extractor import extract_dom_features_from_html, sanitize_dom_features
+from feature_extractor import M3_M4_FEATURE_COLUMNS, default_m2_dom_features, default_m3_m4_features
 
 _TIMEOUT_SECS = float(os.environ.get("ENRICHMENT_TIMEOUT_S", "2.0"))
+_DOM_TIMEOUT_SECS = float(os.environ.get("DOM_FETCH_TIMEOUT_S", "2.5"))
+_MAX_DOM_BYTES = 512 * 1024
 _DOMAIN_INTEL_TTL_S = int(os.environ.get("DOMAIN_INTEL_CACHE_TTL_S", "21600"))
 _DOMAIN_INTEL_MAX = 2048
+
+_RESTRICTED_DOM_NETS = [
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("0.0.0.0/8"),
+    ipaddress.ip_network("100.64.0.0/10"),
+]
+_BLOCKED_DOM_HOSTS = {"localhost", "metadata.google.internal", "169.254.169.254"}
 
 # Direct authoritative RDAP bases for the most common TLDs so we rarely hit
 # shared rdap.org proxy rate limits during live scans.
@@ -498,17 +516,131 @@ async def _check_virustotal(url: str, client: httpx.AsyncClient) -> dict:
         return {"configured": True, "status": "error", "error": str(exc)}
 
 
-async def enrich_url_async(url: str) -> dict:
+async def _is_public_fetch_target(url: str) -> bool:
+    """SSRF guard for outbound HTML fetches and redirect targets."""
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower()
+    if not host or host in _BLOCKED_DOM_HOSTS:
+        return False
+    try:
+        addr = ipaddress.ip_address(host)
+        return not any(addr in net for net in _RESTRICTED_DOM_NETS)
+    except ValueError:
+        pass
+
+    try:
+        loop = asyncio.get_running_loop()
+        infos = await asyncio.wait_for(
+            loop.getaddrinfo(host, None, type=socket.SOCK_STREAM),
+            timeout=_TIMEOUT_SECS,
+        )
+        for info in infos:
+            addr = ipaddress.ip_address(info[4][0])
+            if any(addr in net for net in _RESTRICTED_DOM_NETS):
+                return False
+        return bool(infos)
+    except Exception:
+        return False
+
+
+async def fetch_dom_features_async(url: str, client: httpx.AsyncClient) -> dict[str, float]:
     """
-    Run M3/M4 probes (RDAP/WHOIS + DoH DNS + TLS), Google Safe Browsing (S1),
+    M2: Safely fetch HTML (SSRF-checked per redirect hop, capped at 512 KB) and
+    extract the 8 structural DOM features. Returns -1.0 sentinels on skip/error.
+    """
+    if os.environ.get("ENRICHMENT_LIVE_NET", "1") == "0":
+        return default_m2_dom_features()
+
+    current_url = _normalize_http_url(url)
+    cached = _domain_cache_get(f"dom:{current_url.lower()}")
+    if cached is not None:
+        return cached
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; PhishGuard/5.0; +https://phishguard-phi-green.vercel.app)",
+        "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+    }
+
+    try:
+        for _hop in range(3):
+            if not await _is_public_fetch_target(current_url):
+                return default_m2_dom_features()
+
+            async with client.stream(
+                "GET",
+                current_url,
+                headers=headers,
+                timeout=_DOM_TIMEOUT_SECS,
+                follow_redirects=False,
+            ) as res:
+                if res.status_code in (301, 302, 303, 307, 308):
+                    loc = res.headers.get("location")
+                    if not loc:
+                        return default_m2_dom_features()
+                    current_url = urljoin(current_url, loc)
+                    continue
+
+                if res.status_code >= 400:
+                    return default_m2_dom_features()
+
+                ctype = (res.headers.get("content-type") or "").lower()
+                if ctype and ("html" not in ctype and "text/plain" not in ctype):
+                    return default_m2_dom_features()
+
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in res.aiter_bytes():
+                    chunks.append(chunk)
+                    total += len(chunk)
+                    if total >= _MAX_DOM_BYTES:
+                        break
+
+                html_text = b"".join(chunks)[:_MAX_DOM_BYTES].decode("utf-8", errors="replace")
+                feats = extract_dom_features_from_html(html_text, current_url)
+                _domain_cache_set(f"dom:{_normalize_http_url(url).lower()}", feats)
+                return feats
+    except Exception:
+        return default_m2_dom_features()
+
+    return default_m2_dom_features()
+
+
+async def enrich_url_async(
+    url: str,
+    fetch_dom: bool = True,
+    supplied_dom_features: dict | None = None,
+) -> dict:
+    """
+    Run M3/M4 probes (RDAP/WHOIS + DoH DNS + TLS), M2 DOM/HTML extraction (or use
+    client-supplied DOM counts from Chrome extension), Google Safe Browsing (S1),
     and VirusTotal (S2) concurrently.
     """
+    has_supplied_dom = isinstance(supplied_dom_features, dict) and any(
+        supplied_dom_features.get(k) is not None and float(supplied_dom_features.get(k, -1)) >= 0
+        for k in default_m2_dom_features()
+    )
+
     async with httpx.AsyncClient() as client:
-        m34, gsb, vt = await asyncio.gather(
+        tasks = [
             probe_m3_m4_async(url, client),
             _check_google_safe_browsing(url, client),
             _check_virustotal(url, client),
-        )
+        ]
+        if fetch_dom and not has_supplied_dom:
+            tasks.append(fetch_dom_features_async(url, client))
+            m34, gsb, vt, fetched_dom = await asyncio.gather(*tasks)
+            dom_feats = fetched_dom
+            dom_source = "server_fetch" if fetched_dom.get("DOM_Form_Count", -1.0) >= 0 else "unavailable"
+        else:
+            m34, gsb, vt = await asyncio.gather(*tasks)
+            if has_supplied_dom:
+                dom_feats = sanitize_dom_features(supplied_dom_features)
+                dom_source = "extension"
+            else:
+                dom_feats = default_m2_dom_features()
+                dom_source = "unavailable"
 
     external_flagged = (
         gsb.get("status") == "threat"
@@ -517,12 +649,24 @@ async def enrich_url_async(url: str) -> dict:
     return {
         "dns_tls": m34["dns_tls"],
         "m3_m4_features": m34["m3_m4_features"],
+        "dom_features": dom_feats,
+        "dom_source": dom_source,
         "google_safe_browsing": gsb,
         "virustotal": vt,
         "external_threat_flagged": external_flagged,
     }
 
 
-def enrich_url_sync(url: str) -> dict:
+def enrich_url_sync(
+    url: str,
+    fetch_dom: bool = True,
+    supplied_dom_features: dict | None = None,
+) -> dict:
     """Sync wrapper for Flask routes."""
-    return asyncio.run(enrich_url_async(url))
+    return asyncio.run(
+        enrich_url_async(
+            url,
+            fetch_dom=fetch_dom,
+            supplied_dom_features=supplied_dom_features,
+        )
+    )

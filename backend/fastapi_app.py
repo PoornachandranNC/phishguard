@@ -33,8 +33,8 @@ from auth import (  # noqa: E402
 
 app = FastAPI(
     title="PhishGuard API",
-    description="Async FastAPI backend for real-time phishing URL detection, M3/M4 WHOIS/DNS/TLS ML features, SHAP explainability, and analytics.",
-    version="4.0.0",
+    description="Async FastAPI backend for real-time phishing URL detection, M2 DOM + M3/M4 WHOIS/DNS/TLS ML features, SHAP explainability, and analytics.",
+    version="5.0.0",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -109,7 +109,8 @@ async def verify_admin_access(
 # ── Pydantic Models ───────────────────────────────────────────────────────────
 class PredictRequest(BaseModel):
     url: str = Field(..., min_length=3, max_length=2048, examples=["https://www.google.com"])
-    enrich: bool = Field(default=True, description="Run async DNS/TLS + S1/S2 threat intel checks")
+    enrich: bool = Field(default=True, description="Run async DNS/TLS/DOM + S1/S2 threat intel checks")
+    dom_features: Optional[dict[str, float]] = Field(default=None, description="Optional client-side M2 DOM structural counts")
 
 
 class BatchPredictRequest(BaseModel):
@@ -135,7 +136,7 @@ async def index():
         "service": "PhishGuard API",
         "engine": "fastapi-asgi",
         "status": "ok" if pg_core.model is not None else "model_not_loaded",
-        "version": "v4",
+        "version": "v5",
         "docs": "/docs",
         "health": "/health",
     }
@@ -149,7 +150,7 @@ async def health():
         "model": pg_core.model_source,
         "features": len(pg_core.FEATURE_COLUMNS),
         "threshold": pg_core.THRESHOLD,
-        "version": "v4",
+        "version": "v5",
         "cache_backend": "redis" if pg_core._redis_client else "memory",
         "ssrf_enabled": pg_core._SSRF_ENABLED,
         "auth_enabled": api_auth_enabled(),
@@ -183,7 +184,11 @@ async def exchange_token(body: TokenRequest):
 
 @app.post("/predict", tags=["Prediction"], dependencies=[Depends(verify_api_access)])
 async def predict(body: PredictRequest):
-    payload, status = await pg_core.analyze_single_url_async(body.url, include_enrichment=body.enrich)
+    payload, status = await pg_core.analyze_single_url_async(
+        body.url,
+        include_enrichment=body.enrich,
+        supplied_dom_features=body.dom_features,
+    )
     return JSONResponse(content=payload, status_code=status)
 
 

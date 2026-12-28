@@ -6,8 +6,9 @@
 PhishGuard is a real-time phishing URL detection browser extension powered by a Random Forest + XGBoost machine learning ensemble. Your privacy is central to how PhishGuard operates.
 
 ## 2. What Data Is Processed
-- **Visited or manually scanned URLs:** When auto-scan is enabled or when you manually scan a page/link, the URL string is sent to the configured PhishGuard analysis API endpoint (`apiUrl` in Extension Settings) solely to compute phishing risk scores and lexical SHAP feature explanations.
-- **No page content or credentials:** PhishGuard does **not** read, collect, or transmit form inputs, passwords, cookies, browsing page HTML bodies, or personal identity information.
+- **Visited or manually scanned URLs:** When auto-scan is enabled or when you manually scan a page/link, the URL string is sent to the configured PhishGuard analysis API endpoint (`apiUrl` in Extension Settings) solely to compute phishing risk scores and SHAP feature explanations.
+- **Anonymous structural DOM counts (v1.1.0+):** When enabled in Extension Settings, PhishGuard computes 8 numeric structural metrics from the page DOM (form count, hidden/password field count, iframe count, external resource ratio, external form action, favicon mismatch, and title-brand mismatch indicator).
+- **No page content or credentials:** PhishGuard **never** reads, collects, or transmits form input values, typed text, passwords, cookies, authentication tokens, full HTML bodies, or personal identity information.
 
 ## 3. Local Browser Storage
 - **Session Cache (`chrome.storage.session`):** Recent URL verdicts are cached temporarily (1 hour) in memory to avoid redundant API calls and automatically cleared when the browser session ends.

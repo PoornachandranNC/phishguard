@@ -5,6 +5,7 @@ const DEFAULT = {
   autoScan: true,
   showBanner: true,
   showNotif: true,
+  sendDomFeatures: true,
   whitelist: [],
 };
 
@@ -15,6 +16,7 @@ chrome.storage.sync.get(DEFAULT, (prefs) => {
   document.getElementById("auto-scan").checked = prefs.autoScan;
   document.getElementById("show-banner").checked = prefs.showBanner;
   document.getElementById("show-notif").checked = prefs.showNotif;
+  document.getElementById("send-dom-features").checked = prefs.sendDomFeatures !== false;
   document.getElementById("whitelist").value = (prefs.whitelist || []).join("\n");
 });
 
@@ -33,6 +35,7 @@ document.getElementById("save-btn").addEventListener("click", () => {
       autoScan: document.getElementById("auto-scan").checked,
       showBanner: document.getElementById("show-banner").checked,
       showNotif: document.getElementById("show-notif").checked,
+      sendDomFeatures: document.getElementById("send-dom-features").checked,
       whitelist,
     },
     () => {

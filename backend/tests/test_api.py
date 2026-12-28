@@ -1,4 +1,4 @@
-"""Automated test suite for PhishGuard Flask API (V4 M3+M4)."""
+"""Automated test suite for PhishGuard Flask API (V5 M2+M3+M4)."""
 
 import json
 import os
@@ -39,8 +39,8 @@ class PhishGuardAPITests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         data = res.get_json()
         self.assertEqual(data["status"], "ok")
-        self.assertEqual(data["features"], 48)
-        self.assertEqual(data["version"], "v4")
+        self.assertEqual(data["features"], 56)
+        self.assertEqual(data["version"], "v5")
         self.assertTrue(data["ssrf_enabled"])
         self.assertIn(data["cache_backend"], ("memory", "redis"))
         self.assertFalse(data["auth_enabled"])
@@ -82,7 +82,7 @@ class PhishGuardAPITests(unittest.TestCase):
         d1 = r1.get_json()
         self.assertEqual(d1["prediction"], "Legitimate")
         self.assertFalse(d1["cached"])
-        self.assertEqual(len(d1["feature_values"]), 48)
+        self.assertEqual(len(d1["feature_values"]), 56)
 
         r2 = self.client.post("/predict", json=payload)
         self.assertEqual(r2.status_code, 200)
@@ -380,7 +380,7 @@ class PhishGuardAPITests(unittest.TestCase):
         d_old = r_old.get_json()
         self.assertEqual(d_old["feature_values"]["Domain_Age_Days"], 7500.0)
         self.assertEqual(d_old["feature_values"]["TLS_Valid"], 1.0)
-        self.assertEqual(d_old["version"], "v4")
+        self.assertEqual(d_old["version"], "v5")
 
         with pg_app._mem_cache._lock:
             pg_app._mem_cache._store.clear()

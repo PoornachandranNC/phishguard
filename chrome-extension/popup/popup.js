@@ -117,8 +117,10 @@ async function scanUrl(url) {
   btnScan.disabled = true;
 
   try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tabId = tab && tab.url && tab.url.trim() === url.trim() ? tab.id : null;
     const result = await new Promise((resolve, reject) => {
-      chrome.runtime.sendMessage({ type: "ANALYZE_URL", url: url.trim() }, res => {
+      chrome.runtime.sendMessage({ type: "ANALYZE_URL", url: url.trim(), tabId }, res => {
         if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
         if (!res || !res.ok) return reject(new Error(res?.error || "Unknown error"));
         resolve(res.result);

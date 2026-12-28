@@ -147,6 +147,7 @@ def train_and_evaluate(
         n_jobs=-1,
     )
     rf.fit(X_comb, y_comb, sample_weight=w_comb)
+    rf.n_jobs = 1
 
     xgb = XGBClassifier(
         n_estimators=xgb_estimators,
@@ -212,6 +213,7 @@ def train_and_evaluate(
     cols_out = os.path.join(out_dir, "feature_columns.json")
     rep_out = os.path.join(out_dir, "v4_eval_report.json")
 
+    rf.n_jobs = 1
     joblib.dump(rf, rf_out, compress=3)
     xgb.save_model(xgb_out)
     with open(cols_out, "w", encoding="utf-8") as f:

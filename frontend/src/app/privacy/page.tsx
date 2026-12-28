@@ -44,9 +44,15 @@ export default function PrivacyPolicyPage() {
               solely to compute phishing risk probabilities and SHAP feature attributions.
             </li>
             <li>
+              <strong className="text-white">Anonymous Structural DOM Metrics (Optional M2):</strong> When enabled in
+              Extension v1.1.0+ Settings, the extension computes 8 numeric structural indicators locally in your
+              browser (form count, hidden/password input count, iframe count, external resource ratio, external form
+              action flag, favicon mismatch, and title-brand mismatch indicator).
+            </li>
+            <li>
               <strong className="text-white">No Page Content or Credentials:</strong> PhishGuard does{" "}
-              <strong className="text-white">not</strong> read, collect, or transmit form inputs, passwords,
-              authentication tokens, cookies, browsing page HTML bodies, or personal identity data.
+              <strong className="text-white">not</strong> read, collect, or transmit form input values, typed text,
+              passwords, authentication tokens, cookies, full HTML bodies, or personal identity data.
             </li>
             <li>
               <strong className="text-white">Optional User Feedback:</strong> When you explicitly click{" "}

@@ -24,6 +24,7 @@ async function getSettings() {
         autoScan: true,
         showBanner: true,
         showNotif: true,
+        sendDomFeatures: true,
         sensitivity: "normal",
         whitelist: [],
       },
@@ -51,20 +52,131 @@ async function setCachedResult(url, result) {
   });
 }
 
+// ── M2: Extract anonymous structural DOM counts inside active tab ─────────────
+async function extractDomMetricsInTab(tabId) {
+  if (!tabId) return null;
+  try {
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const BRANDS = [
+          "paypal","microsoft","google","gmail","outlook","hotmail","office365",
+          "onedrive","apple","icloud","itunes","facebook","instagram","whatsapp",
+          "linkedin","snapchat","tiktok","discord","telegram","amazon","flipkart",
+          "ebay","shopify","paytm","phonepe","gpay","googlepay","stripe","hdfc",
+          "icici","axis","kotak","bankofamerica","wellsfargo","citibank","hsbc",
+          "github","gitlab","dropbox","adobe","cloudflare","netflix","spotify",
+          "fedex","binance","coinbase","metamask"
+        ];
+        const pageUrl = window.location.href;
+        const pageHost = (window.location.hostname || "").toLowerCase();
+        const rootDomain = (h) => {
+          const parts = (h || "").toLowerCase().split(".").filter(Boolean);
+          return parts.length >= 2 ? parts.slice(-2).join(".") : (parts[0] || "");
+        };
+        const pageRoot = rootDomain(pageHost);
+        const isExt = (ref) => {
+          if (!ref) return false;
+          const r = String(ref).trim();
+          if (/^(#|data:|javascript:|mailto:|tel:|blob:)/i.test(r)) return false;
+          try {
+            const u = new URL(r, pageUrl);
+            if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+            const targetRoot = rootDomain(u.hostname);
+            return Boolean(targetRoot && pageRoot && targetRoot !== pageRoot);
+          } catch (_) {
+            return false;
+          }
+        };
+
+        const forms = Array.from(document.querySelectorAll("form"));
+        const pwInputs = document.querySelectorAll('input[type="password"]').length;
+        const hiddenInputs = document.querySelectorAll('input[type="hidden"]').length;
+        const iframes = document.querySelectorAll("iframe").length;
+
+        const extFormAction = forms.some(f => isExt(f.getAttribute("action"))) ? 1 : 0;
+
+        const resNodes = [
+          ...Array.from(document.querySelectorAll("script[src]")).map(el => el.getAttribute("src")),
+          ...Array.from(document.querySelectorAll("img[src]")).map(el => el.getAttribute("src")),
+          ...Array.from(document.querySelectorAll('link[href]:not([rel*="icon"])')).map(el => el.getAttribute("href")),
+        ].filter(Boolean);
+        const extResCount = resNodes.filter(isExt).length;
+        const extResRatio = resNodes.length > 0 ? Number((extResCount / resNodes.length).toFixed(4)) : 0;
+
+        const icons = Array.from(document.querySelectorAll('link[rel*="icon"][href]')).map(el => el.getAttribute("href"));
+        const pageStem = pageRoot.split(".")[0] || "";
+        let faviconMismatch = 0;
+        if (icons.length > 0) {
+          let hasFirstParty = false;
+          let hasExt = false;
+          for (const href of icons) {
+            if (!isExt(href)) {
+              hasFirstParty = true;
+              break;
+            }
+            try {
+              const u = new URL(href, pageUrl);
+              if (pageStem.length >= 4 && u.hostname.toLowerCase().includes(pageStem)) {
+                hasFirstParty = true;
+                break;
+              }
+            } catch (_) {}
+            hasExt = true;
+          }
+          if (hasExt && !hasFirstParty) faviconMismatch = 1;
+        }
+
+        const title = (document.title || "").toLowerCase();
+        let titleBrandMismatch = 0;
+        if (title && pageRoot) {
+          for (const b of BRANDS) {
+            const rx = new RegExp(`(^|[^a-z0-9])${b}([^a-z0-9]|$)`, "i");
+            if (rx.test(title) && !pageHost.includes(b)) {
+              titleBrandMismatch = 1;
+              break;
+            }
+          }
+        }
+
+        return {
+          DOM_Form_Count: Math.min(forms.length, 50),
+          DOM_Password_Input_Count: Math.min(pwInputs, 20),
+          DOM_Hidden_Input_Count: Math.min(hiddenInputs, 100),
+          DOM_Iframe_Count: Math.min(iframes, 50),
+          DOM_External_Form_Action: extFormAction,
+          DOM_External_Resource_Ratio: extResRatio,
+          DOM_Favicon_Mismatch: faviconMismatch,
+          DOM_Title_Brand_Mismatch: titleBrandMismatch,
+        };
+      },
+    });
+    return result || null;
+  } catch (_) {
+    return null;
+  }
+}
+
 // ── Core: Call PhishGuard API ─────────────────────────────────────────────────
-async function analyzeUrl(url) {
+async function analyzeUrl(url, tabId = null) {
   const cached = await getCachedResult(url);
   if (cached) return { ...cached, cached: true };
 
-  const { apiUrl, apiKey } = await getSettings();
+  const { apiUrl, apiKey, sendDomFeatures } = await getSettings();
   const headers = { "Content-Type": "application/json" };
   if (apiKey && apiKey.trim()) {
     headers["X-API-Key"] = apiKey.trim();
   }
+  const payload = { url };
+  if (tabId && sendDomFeatures) {
+    const domFeatures = await extractDomMetricsInTab(tabId);
+    if (domFeatures) payload.dom_features = domFeatures;
+  }
+
   const res = await fetch(`${apiUrl}/predict`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ url }),
+    body: JSON.stringify(payload),
   });
 
   if (!res.ok) throw new Error(`API error ${res.status}`);
@@ -174,7 +286,7 @@ async function handleTabUpdate(tabId, url) {
   } catch (_) {}
 
   try {
-    const result = await analyzeUrl(url);
+    const result = await analyzeUrl(url, tabId);
     await updateBadge(tabId, result);
 
     // Store result for popup to read
@@ -269,7 +381,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 // ── Message API for popup ─────────────────────────────────────────────────────
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "ANALYZE_URL") {
-    analyzeUrl(msg.url)
+    analyzeUrl(msg.url, msg.tabId || null)
       .then(result => sendResponse({ ok: true, result }))
       .catch(err => sendResponse({ ok: false, error: err.message }));
     return true; // keep channel open for async

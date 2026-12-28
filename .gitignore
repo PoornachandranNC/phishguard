@@ -39,6 +39,9 @@ phishguard_v3/
 phishguard_v4/xgboost_model.json
 phishguard_v4/feature_columns.json
 phishguard_v4/candidate_staging/
+phishguard_v5/xgboost_model.json
+phishguard_v5/feature_columns.json
+phishguard_v5/candidate_staging/
 
 # Academic papers, reports, figures & temp doc scripts (keep production repo clean)
 CONFERENCE PAPER/

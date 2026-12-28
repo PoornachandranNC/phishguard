@@ -46,5 +46,13 @@
   "TLS_Days_Remaining",
   "TLS_Validity_Span_Days",
   "TLS_SAN_Count",
-  "TLS_Wildcard_Cert"
+  "TLS_Wildcard_Cert",
+  "DOM_Form_Count",
+  "DOM_Password_Input_Count",
+  "DOM_Hidden_Input_Count",
+  "DOM_Iframe_Count",
+  "DOM_External_Form_Action",
+  "DOM_External_Resource_Ratio",
+  "DOM_Favicon_Mismatch",
+  "DOM_Title_Brand_Mismatch"
 ]
