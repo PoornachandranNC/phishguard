@@ -224,7 +224,6 @@ async def rate_status(request: Request):
 
 @app.post("/feedback", tags=["Feedback"], dependencies=[Depends(verify_api_access)])
 async def submit_feedback(body: FeedbackRequest, request: Request):
-    log_path = os.path.join(pg_core.ROOT_DIR, "feedback_log.jsonl")
     entry = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "url": body.url.strip(),
@@ -232,8 +231,7 @@ async def submit_feedback(body: FeedbackRequest, request: Request):
         "model_prediction": body.model_prediction.strip(),
         "ip": request.client.host if request.client else "unknown",
     }
-    with open(log_path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry) + "\n")
+    pg_core.metrics.record_feedback(entry, redis_client=pg_core._redis_client)
     return {"ok": True, "message": "Thank you! Feedback recorded."}
 
 
@@ -261,3 +259,28 @@ async def analytics_threat_feed(
             headers={"Content-Disposition": 'attachment; filename="phishguard-threat-feed.csv"'},
         )
     return pg_core.metrics.threat_feed(fmt="json", limit=limit)
+
+
+@app.get("/analytics/feedback", tags=["Analytics"], dependencies=[Depends(verify_admin_access)])
+async def analytics_feedback_export(
+    format: Literal["json", "jsonl", "csv"] = Query(default="json"),
+    limit: int = Query(default=500, ge=1, le=5000),
+):
+    body = pg_core.metrics.feedback_feed(
+        fmt=format,
+        limit=limit,
+        redis_client=pg_core._redis_client,
+    )
+    if format == "csv":
+        return Response(
+            content=body,
+            media_type="text/csv",
+            headers={"Content-Disposition": 'attachment; filename="phishguard-feedback.csv"'},
+        )
+    if format == "jsonl":
+        return Response(
+            content=body,
+            media_type="application/x-ndjson",
+            headers={"Content-Disposition": 'attachment; filename="phishguard-feedback.jsonl"'},
+        )
+    return body

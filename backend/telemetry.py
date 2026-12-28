@@ -295,3 +295,70 @@ class MetricsTracker:
             "count": len(flagged),
             "threats": flagged,
         }
+
+    def record_feedback(self, entry: dict, redis_client=None) -> None:
+        """Persist user feedback to feedback_log.jsonl and optional Redis list."""
+        line = json.dumps(entry)
+        with self._lock:
+            path = self.feedback_log_path
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+
+        if redis_client is not None:
+            try:
+                redis_client.lpush("phishguard:feedback_log", line)
+                redis_client.ltrim("phishguard:feedback_log", 0, 4999)
+            except Exception as exc:
+                log_event("feedback_redis_write_error", error=str(exc))
+
+    def feedback_feed(self, fmt: str = "json", limit: int = 500, redis_client=None):
+        """Return recent user feedback entries for M6 retraining in json, jsonl, or csv."""
+        entries: list[dict] = []
+
+        if redis_client is not None:
+            try:
+                raw_items = redis_client.lrange("phishguard:feedback_log", 0, max(0, limit - 1))
+                for raw in raw_items or []:
+                    try:
+                        entries.append(json.loads(raw))
+                    except Exception:
+                        continue
+            except Exception as exc:
+                log_event("feedback_redis_read_error", error=str(exc))
+
+        if not entries:
+            with self._lock:
+                path = self.feedback_log_path
+                if os.path.exists(path):
+                    try:
+                        with open(path, "r", encoding="utf-8") as fh:
+                            lines = [ln.strip() for ln in fh if ln.strip()][-limit:]
+                        for ln in reversed(lines):
+                            try:
+                                entries.append(json.loads(ln))
+                            except Exception:
+                                continue
+                    except Exception as exc:
+                        log_event("feedback_read_error", error=str(exc))
+
+        fmt_lower = fmt.lower()
+        if fmt_lower == "jsonl":
+            return "\n".join(json.dumps(e) for e in entries) + ("\n" if entries else "")
+
+        if fmt_lower == "csv":
+            buf = io.StringIO()
+            writer = csv.DictWriter(
+                buf,
+                fieldnames=["ts", "url", "reported_label", "model_prediction", "ip"],
+                extrasaction="ignore",
+            )
+            writer.writeheader()
+            writer.writerows(entries)
+            return buf.getvalue()
+
+        return {
+            "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "count": len(entries),
+            "feedback": entries,
+        }

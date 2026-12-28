@@ -457,6 +457,7 @@ def index():
             "feedback": "POST /feedback",
             "analytics": "GET /analytics/summary",
             "threat_feed": "GET /analytics/threat-feed",
+            "feedback_export": "GET /analytics/feedback",
             "metrics": "GET /metrics",
         },
     }), 200
@@ -816,7 +817,6 @@ def feedback():
             "error": "Provide 'url' and 'reported_label' (Legitimate|Phishing)."
         }), 400
 
-    log_path = os.environ.get("FEEDBACK_LOG_PATH") or os.path.join(ROOT_DIR, "feedback_log.jsonl")
     entry = {
         "ts":               time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "url":              url,
@@ -825,8 +825,15 @@ def feedback():
         "ip":               _get_real_ip(),
     }
     try:
-        with open(log_path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry) + "\n")
+        if os.environ.get("FEEDBACK_LOG_PATH"):
+            metrics.record_feedback(entry, redis_client=_redis_client)
+        else:
+            prev_root = metrics._log_dir
+            metrics.set_log_dir(ROOT_DIR)
+            try:
+                metrics.record_feedback(entry, redis_client=_redis_client)
+            finally:
+                metrics.set_log_dir(prev_root)
         print(f"[feedback] logged: {entry}")
     except Exception as exc:
         return jsonify({"error": f"Could not write feedback: {exc}"}), 500
@@ -877,6 +884,42 @@ def analytics_threat_feed():
             headers={"Content-Disposition": 'attachment; filename="phishguard-threat-feed.csv"'},
         )
     return jsonify(metrics.threat_feed(fmt="json", limit=limit)), 200
+
+
+# ── M6: /analytics/feedback — export feedback_log for retraining ─────────────
+@app.route("/analytics/feedback", methods=["GET"])
+@require_admin_auth
+@limiter.limit("20 per minute")
+def analytics_feedback_export():
+    fmt = request.args.get("format", "json").lower()
+    try:
+        limit = max(1, min(5000, int(request.args.get("limit", "500"))))
+    except ValueError:
+        limit = 500
+
+    prev_root = metrics._log_dir
+    if not os.environ.get("FEEDBACK_LOG_PATH"):
+        metrics.set_log_dir(ROOT_DIR)
+    try:
+        body = metrics.feedback_feed(fmt=fmt, limit=limit, redis_client=_redis_client)
+    finally:
+        metrics.set_log_dir(prev_root)
+
+    if fmt == "csv":
+        return Response(
+            body,
+            status=200,
+            mimetype="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="phishguard-feedback.csv"'},
+        )
+    if fmt == "jsonl":
+        return Response(
+            body,
+            status=200,
+            mimetype="application/x-ndjson; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="phishguard-feedback.jsonl"'},
+        )
+    return jsonify(body), 200
 
 
 if __name__ == "__main__":

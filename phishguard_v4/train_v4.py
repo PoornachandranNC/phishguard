@@ -85,16 +85,23 @@ def _metrics(y_true, proba, tau=0.45) -> dict:
     }
 
 
-def main():
+def train_and_evaluate(
+    live_df: pd.DataFrame,
+    df60: pd.DataFrame,
+    out_dir: str = V4_DIR,
+    live_weight: float = 12.0,
+    rf_estimators: int = 200,
+    xgb_estimators: int = 300,
+) -> tuple[dict, str, str, str]:
+    """
+    Train RF + XGBoost V4 models on 60k lexical baseline + live M3/M4 rows using
+    a domain-disjoint GroupShuffleSplit on live_df and save artifacts to out_dir.
+    Returns (report, rf_out_path, xgb_out_path, cols_out_path).
+    """
     t0 = time.perf_counter()
-    print("=" * 70, flush=True)
-    print("  PhishGuard V4 Training — M3 (RDAP/WHOIS + DNS) + M4 (TLS)", flush=True)
-    print("=" * 70, flush=True)
-
-    live_df = pd.read_csv(LIVE_CSV)
+    os.makedirs(out_dir, exist_ok=True)
     print(f"Live probed rows: {len(live_df):,} | Labels: {live_df['Label'].value_counts().to_dict()}", flush=True)
 
-    # 1. Domain-grouped train/test split on live M3+M4 dataset (zero domain overlap)
     gss = GroupShuffleSplit(n_splits=1, test_size=0.20, random_state=42)
     live_tr_idx, live_te_idx = next(gss.split(live_df, live_df["Label"], groups=live_df["RegDomain"]))
     live_tr = live_df.iloc[live_tr_idx].reset_index(drop=True)
@@ -106,8 +113,6 @@ def main():
         flush=True,
     )
 
-    # 2. Load 60k lexical baseline & exclude any domain appearing in live_te
-    df60 = _load_or_build_60k()
     df60_clean = df60[~df60["RegDomain"].isin(live_test_domains)].reset_index(drop=True)
     X60_tr, X60_te, y60_tr, y60_te = train_test_split(
         df60_clean[FEATURE_COLUMNS],
@@ -123,9 +128,6 @@ def main():
     X_live_te = live_te[FEATURE_COLUMNS]
     y_live_te = live_te["Label"].values.astype(int)
 
-    # Combine 60k lexical + live M3/M4 rows with sample weighting so live M3/M4 splits
-    # are well represented alongside the 48k lexical corpus.
-    live_weight = 12.0
     X_comb = pd.concat([X60_tr, X_live_tr], ignore_index=True)
     y_comb = np.concatenate([y60_tr, y_live_tr])
     w_comb = np.concatenate([
@@ -133,9 +135,12 @@ def main():
         np.full(len(X_live_tr), live_weight, dtype=np.float32),
     ])
 
-    print(f"\nTraining RF (n=200, max_depth=24) & XGBoost (n=300, max_depth=8) on {len(X_comb):,} rows...", flush=True)
+    print(
+        f"\nTraining RF (n={rf_estimators}, max_depth=24) & XGBoost (n={xgb_estimators}, max_depth=8) on {len(X_comb):,} rows...",
+        flush=True,
+    )
     rf = RandomForestClassifier(
-        n_estimators=200,
+        n_estimators=rf_estimators,
         max_depth=24,
         min_samples_leaf=2,
         random_state=42,
@@ -144,7 +149,7 @@ def main():
     rf.fit(X_comb, y_comb, sample_weight=w_comb)
 
     xgb = XGBClassifier(
-        n_estimators=300,
+        n_estimators=xgb_estimators,
         max_depth=8,
         learning_rate=0.08,
         subsample=0.8,
@@ -165,8 +170,7 @@ def main():
     p_60_xgb = xgb.predict_proba(X60_te)[:, 1]
     p_60_ens = 0.5 * p_60_rf + 0.5 * p_60_xgb
 
-    # Threshold sweep balancing Live M3+M4 F1 and 60K F1
-    best_tau = 0.45
+    best_tau = 0.40
     best_score = -1.0
     for tau in np.arange(0.38, 0.56, 0.02):
         m_live = _metrics(y_live_te, p_live_ens, tau=float(tau))
@@ -196,7 +200,6 @@ def main():
         },
     }
 
-    # Feature importances (check M3+M4 signal contribution)
     imp = pd.Series(xgb.feature_importances_, index=FEATURE_COLUMNS).sort_values(ascending=False)
     print("\nTop 18 XGBoost Feature Importances (48-feature V4):", flush=True)
     for feat, val in imp.head(18).items():
@@ -204,11 +207,10 @@ def main():
         print(f"  {tag} {feat:35s}: {val:.4f}", flush=True)
     report["top_features"] = {k: round(float(v), 5) for k, v in imp.head(20).items()}
 
-    # Save V4 artifacts
-    rf_out = os.path.join(V4_DIR, "random_forest.pkl")
-    xgb_out = os.path.join(V4_DIR, "xgboost_model.json")
-    cols_out = os.path.join(V4_DIR, "feature_columns.json")
-    rep_out = os.path.join(V4_DIR, "v4_eval_report.json")
+    rf_out = os.path.join(out_dir, "random_forest.pkl")
+    xgb_out = os.path.join(out_dir, "xgboost_model.json")
+    cols_out = os.path.join(out_dir, "feature_columns.json")
+    rep_out = os.path.join(out_dir, "v4_eval_report.json")
 
     joblib.dump(rf, rf_out, compress=3)
     xgb.save_model(xgb_out)
@@ -220,6 +222,17 @@ def main():
     rf_mb = os.path.getsize(rf_out) / (1024 * 1024)
     xgb_mb = os.path.getsize(xgb_out) / (1024 * 1024)
     print(f"\nSaved V4 models in {time.perf_counter()-t0:.1f}s -> RF={rf_mb:.2f} MB, XGB={xgb_mb:.2f} MB", flush=True)
+    return report, rf_out, xgb_out, cols_out
+
+
+def main():
+    print("=" * 70, flush=True)
+    print("  PhishGuard V4 Training — M3 (RDAP/WHOIS + DNS) + M4 (TLS)", flush=True)
+    print("=" * 70, flush=True)
+
+    live_df = pd.read_csv(LIVE_CSV)
+    df60 = _load_or_build_60k()
+    report, _, _, _ = train_and_evaluate(live_df, df60, out_dir=V4_DIR, live_weight=12.0)
     print(json.dumps(report, indent=2), flush=True)
 
 
